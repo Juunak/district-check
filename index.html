@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>구역 설계 진단 도우미</title>
+<meta name="claude:search" content="QGIS 파일(GeoJSON)이나 캐드 도면(DXF)으로 그린 구역 계획을 올리거나 웹에서 직접 그리면 교통과 공원녹지 7개 항목을 한국 법령 기준으로 점검하는 웹앱. 부족한 곳을 지도에 표시하고 이유를 쉬운 말로 설명하며, 땅의 용도를 칠하고, 헐어야 하는 건물 같은 걸림돌을 세고, 먼저 고칠 것 3가지를 알려주고, 도로와 공원을 직접 그리거나 끌거나 글로 부탁해 고친 안 두 가지를 비교해 적용하거나 취소하고, 전후를 담은 결과 한 장을 그림으로, 고친 계획을 QGIS용과 캐드용 파일로 저장한다. 지도가 화면을 다 쓰고 그 위에 둥근 점검표와 그리기 도구가 떠 있는 화면. District plan checker, urban design tool.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+/* A안 배치: 지도가 화면을 다 쓰고, 이름표·단추·그리기 도구·점검표가 그 위에 둥글게 떠 있음. 진한 단추는 한 화면에 하나, 상태 색은 연한 딱지로만 */
+:root{color-scheme:light dark;--bg:light-dark(#eaede6,#0f1512);--grid:light-dark(#d3d9cf,#1f2a25);--tint:light-dark(#e3f1ea,#1d3a2e);--card:light-dark(#fff,#18211d);--ink:light-dark(#14201b,#e6efe9);--sub:light-dark(#57655f,#9fb0a8);--line:light-dark(#e2e7e2,#2a3731);--soft:light-dark(#f2f5f1,#1f2a25);--accent:light-dark(#0e7a55,#5fd0a2);--onaccent:light-dark(#fff,#0f1512);
+  --bad:light-dark(#b23a22,#ff9d8a);--badbg:light-dark(#fde9e4,#4a211a);--ask:light-dark(#855700,#f0c060);--askbg:light-dark(#fbefcf,#40300d);--ok:light-dark(#17693f,#7ad9a5);--okbg:light-dark(#dff3e6,#173524);
+  --paper:light-dark(transparent,#e9ece6);--key:light-dark(#14201b,#e6efe9);--onkey:light-dark(#fff,#0f1512);--sh:0 0 0 1px #0c14100f,0 1px 2px #0c141014,0 14px 34px #0c14101f;
+  --body:"Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;--num:var(--body)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--body);letter-spacing:-.01em;overflow-x:clip;word-break:keep-all;overflow-wrap:anywhere}
+h1,h2,h3,p{margin:0}h1,h2,h3{text-wrap:balance}
+button,select,input{font:inherit;color:inherit;letter-spacing:inherit}
+button{min-height:42px;padding:8px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer;font-weight:600}
+button:hover:not(:disabled){border-color:var(--sub)}button:disabled{opacity:.4;cursor:default}
+button.key{background:var(--key);color:var(--onkey);border-color:var(--key)}
+button.key:hover:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
+:focus-visible{outline:3px solid #2f7de1;outline-offset:2px}
+input,select{min-height:42px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+input[type=number]{font-variant-numeric:tabular-nums}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.float{background:var(--card);box-shadow:var(--sh)}
+.bad{color:var(--bad)}.ok{color:var(--ok)}.ask{color:var(--ask)}
+
+/* 큰 틀: 왼쪽은 지도, 오른쪽은 떠 있는 점검표. 점검표를 접으면 지도가 화면을 다 씀 */
+main{height:100%;display:grid;grid-template-columns:minmax(0,1fr) clamp(360px,31vw,420px)}
+body.wide main{grid-template-columns:minmax(0,1fr)}body.wide aside{display:none}
+.work{position:relative;min-height:0;container:work/inline-size;background-image:radial-gradient(var(--grid) 1.3px,transparent 1.6px);background-size:22px 22px}
+/* 지도: 위아래에 떠 있는 것들이 가리지 않게 자리를 비워 둠. 구역 종이는 어느 화면에서나 밝게 둠 */
+#sheet{position:absolute;inset:0;padding:var(--top,84px) 20px 128px}
+#map{display:block;width:100%;height:100%;background:var(--paper);border-radius:18px;user-select:none;-webkit-user-select:none}
+#map text{font-family:inherit;font-weight:600;fill:#14201b;paint-order:stroke;stroke:#fff;stroke-linejoin:round;pointer-events:none}
+#map .hit{cursor:move;touch-action:none}
+#map.paint{cursor:crosshair;touch-action:none}#map.paint .hit{cursor:crosshair}
+.zoom{position:absolute;right:16px;bottom:16px;display:grid;border-radius:14px;overflow:hidden}
+.zoom button{border:0;border-radius:0;min-width:44px;padding:4px 8px;background:none;font-size:14px}.zoom button+button{border-top:1px solid var(--line)}
+.zoom #zin,.zoom #zout{font-size:20px;font-weight:500}.zoom button:hover{background:var(--soft)}
+
+/* 위쪽: 이름표와 단추 묶음 */
+.topbar{position:absolute;left:16px;right:16px;top:16px;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:flex-start;pointer-events:none}
+.topbar>*{pointer-events:auto}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:7px 9px;border-radius:26px}
+.logo{flex:none;width:36px;height:36px;border-radius:12px;background:var(--accent);display:grid;place-items:center}
+.logo::after{content:"";width:15px;height:15px;border:2.5px solid var(--onaccent);border-radius:4px;box-shadow:inset 6px 0 0 -3.5px var(--onaccent)}
+h1{font-size:16px;font-weight:700;line-height:1.3;white-space:nowrap;letter-spacing:-.02em}
+h1 small{display:inline-block;max-width:15em;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;font-size:14px;font-weight:400;color:var(--sub);margin-left:10px;padding-left:10px;border-left:1px solid var(--line)}
+#tag{font-size:12px;font-weight:700;line-height:1;padding:7px 11px;border-radius:999px;background:var(--accent);color:var(--onaccent);white-space:nowrap}
+header label{font-size:13px;color:var(--sub);margin-left:4px}
+#pop{width:6.2em;min-height:36px;padding:4px 12px;border-radius:999px;background:var(--soft);border-color:transparent;font-weight:600}
+.acts{display:flex;flex-wrap:wrap;gap:4px;padding:5px;border-radius:26px}
+.acts button{min-height:40px;padding:6px 14px;border:0;border-radius:999px;font-size:14px;background:none}
+.acts button:hover:not(:disabled){background:var(--soft)}
+.acts button.key{background:var(--key)}.acts button.key:hover:not(:disabled){background:var(--accent)}
+.acts .ico{padding:6px 11px;display:grid;place-items:center}.acts svg{width:18px;height:18px;display:block}
+#unfold{border:0;border-radius:999px;min-height:50px;box-shadow:var(--sh)}
+
+/* 아래쪽: 범례, 그리기 도구, 고른 것 */
+.bottom{position:absolute;left:16px;right:76px;bottom:16px;display:flex;align-items:flex-end;gap:12px;pointer-events:none}
+.bottom>*{pointer-events:auto}
+.corner{flex:0 1 300px;display:grid;gap:8px;justify-items:start}
+#scale{display:flex;flex-direction:column;gap:3px;color:var(--ink);font:600 12px/1 var(--num);pointer-events:none}
+#scale i{display:block;height:6px;border:1.5px solid var(--ink);border-top:0}
+.key-row{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--sub);padding:10px 14px;border-radius:16px}
+.key-row:empty{display:none}
+.key-row i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px;border:1px solid #14201b22}
+.dock{flex:0 1 auto;margin:0 auto;display:grid;gap:8px;justify-items:center}
+#brush{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding:6px;border-radius:20px;background:var(--key);color:var(--onkey);box-shadow:var(--sh);font-size:14px;max-width:760px}
+#brush button{border:0;background:none;color:inherit;border-radius:14px;font-size:14px;white-space:nowrap}
+#brush button:hover:not(:disabled){background:#8a9a9233}
+#brush button.key,#brush [aria-pressed=true]{background:var(--onkey);color:var(--key)}
+#brush button.key:hover:not(:disabled){background:var(--onkey);color:var(--accent)}
+#brush>b{padding:0 6px 0 12px}
+#brush label{font-size:13px;opacity:.75}#brush input{width:5em}
+#brush input,#brush select{min-height:36px;padding:4px 10px;border:0;border-radius:10px;background:var(--onkey);color:var(--key)}
+#brush i{display:inline-block;width:14px;height:14px;margin-right:7px;vertical-align:-2px;border-radius:4px}
+#brush [role=status]{flex:1 1 100%;padding:2px 12px 6px;font-size:13px;opacity:.85}#brush [role=status].bad{color:#ffb4a3;opacity:1}
+#picked{font-size:13px;justify-content:center;text-align:center;color:var(--sub);max-width:56ch;padding:6px 14px;border-radius:16px;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(6px)}
+#picked:empty{display:none}
+#picked:has(button,select,input){font-size:14px;padding:8px 14px;border-radius:20px;background:var(--card);backdrop-filter:none;box-shadow:var(--sh);color:var(--ink);text-align:left;max-width:760px}
+#picked label{font-size:13px;color:var(--sub)}#picked input{width:5.2em}
+#picked input,#picked select,#picked button{min-height:36px;padding:4px 12px}
+.pair{display:inline-flex;gap:6px;align-items:center}
+/* 지도 칸이 좁으면 아래 묶음을 두 줄로: 그리기 도구가 위, 축척과 범례가 아래 */
+@container work (max-width:800px){#sheet{padding-bottom:196px}.bottom{flex-direction:column;align-items:center;gap:10px;right:16px}.dock{order:-1;margin:0}.corner{flex:none;align-self:stretch;grid-template-columns:auto minmax(0,1fr);align-items:end;gap:12px;padding-right:60px}}
+
+/* 점검표 */
+aside{margin:16px 16px 16px 0;padding:20px 20px 0;border-radius:26px;background:var(--card);box-shadow:var(--sh);overflow:auto;overscroll-behavior:contain}
+.phead{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.phead b{font-size:13px;color:var(--accent);letter-spacing:0}
+.phead button{min-height:32px;padding:4px 12px;border:0;border-radius:999px;background:var(--soft);font-size:13px}
+/* 맨 위 요약: 숫자 세 칸 대신 문장 하나와 항목 수만큼의 막대 */
+.sum{margin-bottom:18px}
+.sum small{font-size:13px;color:var(--sub)}
+.sum h2{font-size:27px;line-height:1.25;letter-spacing:-.035em;margin-top:2px}.sum h2 em{font-style:normal}
+.sum .bar{display:flex;gap:4px;margin:14px 0 8px}
+.sum .bar i{flex:1;height:6px;border-radius:99px;background:var(--line)}
+.sum .bar [data-s=bad]{background:#e26a52}.sum .bar [data-s=ask]{background:#e9b23c}.sum .bar [data-s=ok]{background:#3fae74}
+.sum p{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--sub)}.sum p b{color:var(--ink);font-variant-numeric:tabular-nums}
+/* 먼저 고칠 것: 연한 바탕의 둥근 칸, 순서 숫자는 동그라미 안에 */
+.todo{margin:0 0 16px}
+.todo h2{font-size:13px;font-weight:700;color:var(--sub);margin-bottom:8px}
+.todo.draft h2,.todo:not(:has(ol)) h2{font-size:20px;color:var(--ink);letter-spacing:-.02em}
+.todo ol{margin:0;padding:0;list-style:none;counter-reset:n;display:grid;gap:8px}
+.todo li{counter-increment:n;display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;padding:12px 12px 12px 10px;border-radius:16px;background:var(--soft)}
+.todo li::before{content:counter(n);width:26px;height:26px;border-radius:50%;background:var(--card);color:var(--accent);font-weight:700;font-size:13px;display:grid;place-items:center}
+.todo li b{font-size:15px}.todo li p{font-size:13px;color:var(--sub)}
+.todo li button{margin-top:8px;min-height:34px;padding:5px 13px;border:0;border-radius:999px;background:var(--tint);color:var(--accent);font-size:13px;font-weight:700}
+.todo li button:hover{background:var(--accent);color:var(--onaccent)}
+.todo small{display:block;font-size:12px;color:var(--sub);margin:8px 2px}.todo>p{font-size:15px}
+.todo>button{width:100%!important;margin:4px 0 0!important;min-height:48px;border:0;border-radius:14px;background:var(--accent);color:var(--onaccent);font-size:15px}
+.todo>button:hover:not(:disabled){background:var(--accent);filter:brightness(1.08)}
+.blank{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:16px;background:var(--askbg);font-size:14px;margin-bottom:16px}.blank span{flex:1 1 200px}
+.warn{padding:12px 14px;border-radius:16px;background:var(--askbg);font-size:14px;margin-bottom:12px}#result .warn{background:var(--badbg)}.warn summary{cursor:pointer;min-height:32px;padding-top:6px;color:var(--sub);font-size:13px}
+/* 항목 줄 */
+aside h3{font-size:13px;font-weight:700;color:var(--sub);margin:20px 0 4px}
+.item{border-top:1px solid var(--line)}h3+.item,h3+p+.item,.item[data-on],.item[data-on]+.item{border-top-color:transparent}
+.item>button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 10px;align-items:center;width:100%;text-align:left;border:0;border-radius:14px;padding:10px;background:none;font-weight:400}
+.item>button:hover{background:var(--soft)}
+.item>button b{font-size:15px;font-weight:600}
+.item>button em{font-style:normal;font-weight:700;font-size:12px;line-height:1;padding:5px 9px;border-radius:999px;white-space:nowrap}
+.item>button em.bad{background:var(--badbg)}.item>button em.ask{background:var(--askbg)}.item>button em.ok{background:var(--okbg)}
+.item>button em.n{color:var(--ink);padding:0;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.item>button span{grid-column:1/-1;font-size:13px;color:var(--sub)}
+.item[data-on]{background:var(--soft);border-radius:16px}
+.more{padding:2px 12px 14px;font-size:14px;display:grid;gap:10px}
+.more ul{margin:0;padding-left:18px}.more small{font-size:12px;color:var(--sub)}.more a{color:inherit}
+.more button{min-height:34px;padding:5px 13px;border:0;border-radius:999px;background:var(--tint);color:var(--accent);font-size:13px;font-weight:700;justify-self:start}
+.more button:hover{background:var(--accent);color:var(--onaccent)}
+.src summary{cursor:pointer;min-height:32px;font-size:13px;color:var(--accent);display:flex;align-items:center}.src summary::before{content:'+';width:16px}.src[open] summary::before{content:'−'}.src blockquote{margin:0 0 6px;padding:10px 12px;border-radius:12px;background:var(--card);font-size:13px;line-height:1.6;overflow-wrap:anywhere}.src blockquote.soft{border:1px dashed var(--sub)}.src i{font-style:normal;font-size:12px;color:var(--sub);border:1px solid var(--line);border-radius:6px;padding:0 5px;margin-left:6px}.src small{display:block;margin-top:8px}
+/* 고친 안: 점검표 맨 위에 뜸. 표는 좁은 칸에 맞게 줄마다 풀어 적음 */
+#offer{margin:0 0 18px;padding:16px;border-radius:18px;background:var(--soft);box-shadow:inset 0 0 0 1.5px var(--accent);font-size:14px}
+#offer h2{font-size:18px;letter-spacing:-.02em}
+#offer table,#offer tbody,#offer thead{display:block}#offer table{margin:10px 0;line-height:1.4}
+#offer tr{display:flex;flex-wrap:wrap;gap:0 10px;border-top:1px solid var(--line);padding:8px 0}#offer thead tr{border:0;padding-bottom:2px}
+#offer th,#offer td{text-align:left;vertical-align:top;font-weight:400;flex:1 1 0;padding:0}
+#offer tbody th{font-weight:700;flex:0 0 100%}#offer thead th{color:var(--sub);font-size:13px}#offer thead th:first-child{display:none}#offer [data-now]{font-weight:700;color:var(--ink)}
+#offer td small{display:block;color:var(--sub);font-size:12px}#offer .part{border:0;padding:10px 0 0}#offer .part th{color:var(--sub);font-weight:600;font-size:12px}
+#offer .row button.key{background:var(--accent);border-color:var(--accent);color:var(--onaccent);min-width:88px}#offer .row button.key:hover:not(:disabled){filter:brightness(1.08)}
+#offer .pick{margin:10px 0}#offer .pick button{min-height:36px;padding:6px 12px;border-radius:999px;font-size:13px}
+#offer .pick [aria-pressed=true]{background:var(--key);border-color:var(--key);color:var(--onkey)}
+aside footer{font-size:12px;color:var(--sub);margin-top:22px}
+/* 부탁하기: 점검표 아래에 붙어 있는 입력 칸 */
+.askbox{position:sticky;bottom:0;margin:16px -20px 0;padding:12px 20px 16px;background:var(--card);border-top:1px solid var(--line)}
+#ask{display:flex;gap:8px}#say{flex:1;border-radius:999px;background:var(--soft);border-color:transparent;padding-left:16px}#send{border-radius:999px;background:var(--tint);border-color:transparent;color:var(--accent)}#send:hover:not(:disabled){background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
+#chips{display:flex;gap:6px;margin-top:8px;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 86%,transparent);mask-image:linear-gradient(90deg,#000 86%,transparent);padding-right:36px}
+#chips button{flex:none;min-height:32px;padding:4px 12px;font-size:13px;font-weight:500;border-radius:999px;background:var(--soft);border-color:transparent}
+#log{display:grid;gap:8px;max-height:180px;overflow:auto;margin-bottom:10px}#log:empty{display:none}
+#log p{padding:8px 13px;border-radius:16px;background:var(--soft);white-space:pre-line;font-size:14px;justify-self:start}
+#log p.me{justify-self:end;background:var(--key);color:var(--onkey)}
+#log small{display:block;color:var(--sub);font-size:12px}
+
+/* 창(새 계획, 확인, 결과 한 장, 저장) */
+dialog{border:0;border-radius:26px;padding:26px;width:min(620px,calc(100vw - 32px));background:var(--card);color:var(--ink);max-height:88vh;overflow:auto;box-shadow:0 24px 80px #0c141055}
+dialog::backdrop{background:#0c141080}
+dialog h2{font-size:22px;letter-spacing:-.02em;margin-bottom:10px}dialog p{margin:8px 0}
+dialog code{font:500 13px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 6px;border-radius:6px}
+.frow{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:8px;align-items:center;margin:8px 0}
+.frow.fw{margin-top:-4px}.frow.fw label{font-size:14px;color:var(--sub);padding-left:12px}
+.cad{padding:12px 14px;border-radius:16px;background:var(--soft);font-size:15px;margin:10px 0}.cad p{margin:6px 0}.cad label{display:block;margin:6px 0}.cad select{width:auto;min-width:90px}.cad span,.frow small{color:var(--sub);font-size:14px}
+#dlg section{border-top:1px solid var(--line);padding:16px 0 18px}#dlg section:first-of-type{border-top:0;padding-top:2px}#dlg h3{font-size:17px}#dlg input[type=number]{width:6em}
+#dlg summary{cursor:pointer;min-height:32px;font-size:14px;color:var(--sub)}
+#drop{display:block;padding:26px;border:1.5px dashed var(--sub);border-radius:18px;background:var(--soft);text-align:center;cursor:pointer;margin:12px 0;font-weight:600}
+#drop:hover{border-color:var(--accent);color:var(--accent)}
+#drop input{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0}
+#drop:focus-within{outline:3px solid #2f7de1}
+#chk{width:min(760px,calc(100vw - 32px))}#paper{width:min(1180px,calc(100vw - 32px))}
+#chk section{border-top:1px solid var(--line);padding:14px 0}#chk h3{font-size:17px}#chk h3 span{font-weight:400;color:var(--sub);font-size:15px;margin-left:6px}
+#chk .ln{display:grid;grid-template-columns:92px minmax(0,1fr);gap:4px 12px;margin-top:10px}#chk .ln>b{font-weight:600}#chk .ln p{margin:0 0 6px}
+#chk .set{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end}#chk .set label{font-size:14px;color:var(--sub)}#chk .set input{display:block;width:104px}#chk .set select{display:block;max-width:230px}
+#chk .top{display:flex;flex-wrap:wrap;gap:10px 16px;margin:10px 0 14px}#chk .top label{font-size:14px;color:var(--sub);flex:1 1 180px}#chk .top input{display:block;width:100%}
+#chk details{margin-top:8px}#chk summary{cursor:pointer;min-height:32px;font-size:15px}
+#chk .foot,#paper .foot,#out .foot{position:sticky;bottom:-26px;background:var(--card);padding:12px 0 26px;margin-bottom:-26px;border-top:1px solid var(--line)}
+#pic{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:12px;margin:12px 0;background:#fff}
+[hidden]{display:none!important}
+
+/* 좁은 화면: 떠 있던 것들을 위에서 아래로 차례로 놓고, 점검표는 지도 아래에 둠 */
+@media(max-width:900px){
+  html,body{height:auto}main{display:block;height:auto}.work{display:flex;flex-direction:column}.topbar{order:-1}
+  .topbar{position:static;padding:10px 10px 0}
+  #sheet{position:relative;inset:auto;height:clamp(280px,82vw,46vh);padding:10px!important}
+  .zoom{right:10px;bottom:10px}
+  .bottom{position:static;flex-direction:column;align-items:stretch;padding:0 10px 12px;gap:10px}
+  .corner{flex:none;order:2}.dock{margin:0;justify-items:stretch}#brush{justify-content:center}
+  aside,body.wide aside{display:block;margin:0 8px 8px;overflow:visible;padding-bottom:20px}
+  .askbox{position:static;margin:16px 0 0;padding:14px 0 0}
+  #fold,#unfold{display:none}
+  .work>#offer{margin:0 10px 12px;background:var(--card)}
+  button,input,select,.acts button,#pop,.todo li button,.more button,#picked input,#picked select,#picked button,#brush input,#brush select{min-height:44px}
+}
+@media(max-width:560px){h1 small{max-width:9em}.frow{grid-template-columns:minmax(0,1fr)}#chk .ln{grid-template-columns:minmax(0,1fr)}.sum h2{font-size:23px}.acts{width:100%;justify-content:space-between}.acts button{padding:6px 8px;font-size:13px}.acts #undo span{display:none}.acts #undo,.acts #redo{padding:6px 11px}}
+@media(max-width:360px){.acts{gap:0;padding:4px}.acts button{padding:6px 7px!important;letter-spacing:-.02em}.acts .ico{padding:6px 8px!important}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <section class="work" aria-label="지도와 고치기">
+    <div id="sheet"><svg id="map" role="img" aria-label="구역 계획 지도"></svg>
+      <div class="zoom float"><button id="zin" aria-label="확대">+</button><button id="zout" aria-label="축소">−</button><button id="zfit">맞춤</button></div></div>
+    <div class="topbar">
+      <header class="float"><span class="logo" aria-hidden="true"></span><h1>구역 설계 진단 도우미<small id="planName"></small></h1><span id="tag" hidden>지금 계획</span>
+        <label for="pop">계획 인구</label><input id="pop" type="number" min="0" step="100" inputmode="numeric"></header>
+      <div class="row"><div class="acts float">
+        <button id="undo" aria-label="되돌리기" title="되돌리기" style="display:flex;gap:6px;align-items:center"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>되돌리기</span></button>
+        <button id="redo" class="ico" aria-label="다시 하기" title="다시 하기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+        <button id="save">계획 저장</button><button id="open">새 계획 시작</button><button id="one" class="key">결과 한 장</button></div>
+        <button id="unfold" class="float" hidden>점검표 보기</button></div>
+    </div>
+    <div class="bottom">
+      <div class="corner"><div id="scale" aria-label="축척"></div><div class="key-row float" id="legend"></div></div>
+      <div class="dock"><div id="picked" class="row"></div><div id="brush" class="row"></div></div>
+    </div>
+  </section>
+  <aside aria-label="점검 결과">
+    <div class="phead"><b>점검표</b><button id="fold">접기</button></div>
+    <div id="offer" hidden aria-live="polite"></div>
+    <div id="result"></div>
+    <footer><p>설계 공부와 초안 검토를 돕는 도구입니다. 공원까지 거리는 실제 걷는 길이 아니라 직선으로 잽니다. 걸림돌은 지도에서 셀 수 있는 것만 보여주며 공사비, 보상비, 땅 주인, 사업성은 따로 확인해야 합니다. 법령은 2026년 12월 22일에 확인했으며, 실제 계획에는 지역 조례와 담당 기관의 판단이 더 필요합니다.</p></footer>
+    <div class="askbox"><div id="log" aria-live="polite"></div>
+      <form id="ask"><input id="say" autocomplete="off" aria-label="부탁하거나 묻기" placeholder="예: 학교 피해서 도로 간격 맞춰줘"><button class="key" id="send">부탁하기</button></form>
+      <div id="chips"></div></div>
+  </aside>
+</main>
+
+<dialog id="dlg" aria-labelledby="dt"><h2 id="dt">새 계획 시작</h2>
+  <section><h3>파일 올리기</h3>
+  <p>QGIS에서 레이어를 GeoJSON으로 저장한 파일을 한꺼번에 고르거나, 캐드에서 DXF로 저장한 도면을 골라주세요. 올린 파일은 이 브라우저 안에서만 계산합니다.</p>
+  <label id="drop"><input type="file" id="files" multiple accept=".geojson,.json,.dxf">여기를 눌러 파일 고르기 (끌어다 놓아도 됩니다)</label>
+  <div id="flist"></div><p id="ferr" class="bad" role="alert"></p>
+  <details><summary>어떤 파일이 필요한가요?</summary>
+    <p><b>꼭 필요:</b> 도로(선. 면만 있으면 도로율만 계산), 공원(면)<br><b>있으면 좋음:</b> 구역 경계, 용도지역, 학교·철길·하천 같은 시설, 완충녹지, 이미 있는 건물, 계획 건물(모두 면)</p>
+    <p><b>도로 속성:</b> 이름, 등급(주간선·보조간선·집산·국지), 폭, 보도폭, 상태(이미 있는 도로는 '현황')<br><b>공원 속성:</b> 이름, 종류(어린이공원·근린공원·소공원)<br><b>용도지역 속성:</b> 용도(주거·상업·공업). 파일이 없으면 올린 뒤 지도에서 칠하면 됩니다. 면이 겹치면 작은 면의 용도를 보고, 지도에서 직접 칠한 곳은 그보다 먼저 봅니다.<br><b>건물 속성:</b> 사용승인일이나 준공 연도(없으면 나이 모름으로 셉니다)</p></details>
+  <details><summary>캐드 도면은 어떻게 그려야 하나요?</summary>
+    <p><b>파일:</b> DXF만 읽습니다. DWG는 캐드에서 '다른 이름으로 저장'을 눌러 DXF로 저장해 주세요.<br><b>도로:</b> 양쪽 경계선이 아니라 <b>중심선</b>을 그린 레이어가 있어야 합니다. 폭은 레이어 이름이나 확인 화면에서 넣습니다.<br><b>공원, 용도지역, 구역 경계:</b> 닫힌 선으로 그립니다.<br><b>레이어 이름:</b> <code>도로_보조간선_20</code>, <code>공원_어린이</code>, <code>용도_주거</code>, <code>구역경계</code>처럼 적으면 등급, 폭, 종류, 용도를 미리 읽습니다. 이름이 달라도 올린 뒤 레이어마다 무엇인지 고를 수 있습니다.<br><b>이름 끝에 붙이는 표시:</b> 면 안쪽을 비우려면 안쪽 선을 <code>용도_주거_구멍</code>처럼 <code>_구멍</code> 레이어에 그립니다. 이미 있는 도로나 공원은 <code>도로_집산_12_현황</code>처럼 <code>_현황</code>을 붙입니다.<br><b>건물:</b> <code>건물</code>은 이미 있는 건물, <code>계획건물</code>은 새로 짓는 건물로 읽습니다. 다른 이름은 올린 뒤 직접 고릅니다.<br><b>읽지 않는 것:</b> 글자, 치수, 해치, 블록. 보도 폭과 계획 인구는 확인 화면에서 넣습니다.</p></details>
+  <div class="row" style="margin-top:12px"><button id="load" class="key" disabled>다음: 읽은 값 확인</button></div></section>
+  <section><h3>직접 그리기</h3><p>QGIS 없이 빈 구역에 도로와 공원을 그립니다. 먼저 구역 크기를 정하세요.</p>
+    <div class="row"><span class="pair"><label for="bw">가로(m)</label><input id="bw" type="number" min="100" max="3000" step="50" inputmode="numeric" value="800"></span><span class="pair"><label for="bh">세로(m)</label><input id="bh" type="number" min="100" max="3000" step="50" inputmode="numeric" value="600"></span><button id="blank">빈 구역에 그리기</button></div><p id="berr" class="bad" role="alert"></p></section>
+  <section><h3>예시 고르기</h3><p>실제 장소가 아닌 연습용 가상 구역입니다.</p><div class="row"><button id="demo">연습용 구역 열기</button></div></section>
+  <div class="row" style="margin-top:4px"><button id="close">닫기</button></div>
+</dialog>
+<dialog id="chk" aria-labelledby="ct"><h2 id="ct">이렇게 읽었습니다</h2><div id="cbody"></div>
+  <p id="cmsg" role="status"></p><div class="row foot"><button id="cok" class="key">이대로 점검하기</button><button id="cback">뒤로</button></div></dialog>
+<dialog id="paper" aria-labelledby="pt0"><h2 id="pt0">결과 한 장</h2><p>발표 자료나 판넬에 넣을 수 있는 그림입니다. 맨 아래의 확인할 점은 짐작한 값이 확정된 것처럼 쓰이지 않도록 항상 들어갑니다.</p>
+  <canvas id="pic" role="img"></canvas><p id="pmsg" role="status"></p><div class="row foot"><button id="psave" class="key">그림으로 저장</button><button id="pclose">닫기</button></div></dialog>
+<dialog id="out" aria-labelledby="ot"><h2 id="ot">계획 저장</h2><p>지금 계획을 다시 열 수 있는 파일로 저장합니다. 어떤 방법으로 시작했든 둘 다 고를 수 있습니다.</p>
+  <div class="row"><button id="sgeo" class="key">QGIS용 (GeoJSON)</button><button id="sdxf" class="key">캐드용 (DXF)</button></div>
+  <div id="oinfo" style="margin-top:12px"></div><p id="omsg" role="status"></p><div class="row foot"><button id="copy" hidden>내용 복사</button><button id="oclose">닫기</button></div></dialog>
+
+<script src="engine.js"></script>
+<script>
+{
+const E = Engine, $ = id => document.getElementById(id), esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const cls = { [E.OK]: 'ok', [E.BAD]: 'bad', [E.ASK]: 'ask' };
+const L1 = ['도시·군계획시설의 결정·구조 및 설치기준에 관한 규칙', '도시·군계획시설의결정·구조및설치기준에관한규칙'], L2 = ['도로의 구조·시설 기준에 관한 규칙', '도로의구조·시설기준에관한규칙'], L3 = ['도시공원 및 녹지 등에 관한 법률 시행규칙', '도시공원및녹지등에관한법률시행규칙'];
+const INFO = {
+  gap: { why: '큰 도로 사이가 너무 넓으면 차가 몇 안 되는 도로로 몰리고, 버스가 다니는 길까지 멀어집니다.', law: L1, art: '제10조', ours: '법에는 "내외"라고만 되어 있어, 기준의 1.2배까지 충족, 1.5배까지 확인 필요로 봅니다.', fix: ['fixGap', '간격 맞춘 안 보기'] },
+  ratio: { why: '땅에서 도로가 차지하는 비율입니다. 너무 낮으면 길이 막히고, 너무 높으면 집과 공원을 놓을 땅이 줄어듭니다.', law: L1, art: '제11조', ours: '지역 여건에 따라 조정할 수 있는 기준입니다. 도로를 새로 그릴지 폭을 넓힐지는 설계 판단이라 자동으로 고치지 않습니다. 도로를 눌러 폭을 바꿔보세요.' },
+  walk: { why: '휠체어나 유모차가 마주 지나가려면 보도가 2m는 되어야 합니다.', law: L2, art: '제16조', ours: '작은 길(국지도로)은 부득이하면 1.5m까지 되는 경우가 있어 확인 필요로 표시합니다.', fix: ['fixWalk', '보도 넓힌 안 보기'] },
+  dist: { why: '아이가 걸어서 갈 수 있는 거리에 공원이 있어야 합니다. 어린이공원은 250m, 동네 근린공원은 500m가 기준입니다.', law: L3, art: '별표 3', ours: '먼 주거지가 5% 이하면 충족, 20% 이하면 확인 필요로 봅니다. 이 비율은 법이 아니라 이 도구가 정한 값입니다.', fix: ['bestPark', '공원 넣은 안 보기'] },
+  size: { why: '공원이 너무 작으면 놀이터와 쉬는 자리, 나무를 함께 두기 어렵습니다.', law: L3, art: '별표 3', ours: '', fix: ['fixSize', '공원 넓힌 안 보기'] },
+  capita: { why: '사는 사람 수에 비해 공원이 충분한지 봅니다.', law: L3, art: '제4조', ours: '원래 도시 전체에 적용하는 기준이라, 구역에서는 부족이라고 단정하지 않고 참고용으로만 보여줍니다.' },
+  buffer: { why: '공장이나 큰 도로의 소음과 먼지를 막는 띠 모양 녹지입니다. 얇으면 효과가 줄어듭니다.', law: L3, art: '제18조', ours: '일부 산업단지에는 예외가 있습니다.', fix: ['fixBuffer', '완충녹지 넓힌 안 보기'] }
+};
+const HINT = {
+  bld: ['도로와 공원을 만들려면 그 자리에 있는 건물을 헐거나 잘라내야 합니다. 헐어야 하는 건물이 많을수록 보상과 이주가 커져서 실제로 만들기 어렵습니다.', '조금이라도 걸치면 셉니다. 공원은 건물을 남기고 만들 수도 있어 실제로는 더 적을 수 있습니다.'],
+  road: ['새로 만드는 도로가 길고 넓을수록 사야 하는 땅과 공사가 늘어납니다.', "상태가 '현황'인 도로와 겹치는 부분은 뺐습니다."],
+  cross: ['철길이나 하천을 건너려면 다리나 지하차도가 필요해서 다른 구간보다 만들기 어렵습니다.', '도로 가운데 선이 지나는 곳을 셉니다. 어떤 시설이 필요한지는 판단하지 않습니다.'],
+  news: ['새로 놓기로 한 건물이 도로나 공원 자리와 겹치면 계획끼리 어긋난 것이라, 둘 중 하나를 옮겨야 합니다.', '공원 안에 있는 것은 공연장이나 화장실 같은 공원 시설이면 그대로 두어도 됩니다.'],
+  zone: ['용도지역을 바꾸려면 도시관리계획을 바꾸는 절차가 필요합니다.', '용도 칠하기로 바꾼 땅을 원래 용도지역과 비교합니다.']
+};
+// 지금 계획에서 이 항목을 고칠 수 있는 방법들
+const TYPE = ['typeParks', '크기로 공원 종류 나눈 안 보기'], GROW = ['growPark', '조금 넓혀 근린공원 만든 안 보기'], HOOD = ['hoodPark', '근린공원 넣은 안 보기'];
+function ways(c) {
+  if (c.status === E.OK || !INFO[c.id].fix && c.id !== 'size') return []; const some = S.plan.parks.some(k => k.type === '기타');
+  if (c.id === 'size') return [...(some ? [TYPE] : []), ...(c.items.some(i => i.status === E.BAD) ? [INFO.size.fix] : [])];
+  if (c.id === 'dist') return some ? [TYPE] : [...(c.items[1] && c.items[1].status !== E.OK ? [...(E.nearly(S.plan).length ? [GROW] : []), HOOD] : []), ...(c.items[0] && c.items[0].status !== E.OK ? [['bestPark', '어린이공원 넣은 안 보기']] : [])];
+  return [INFO[c.id].fix];
+}
+const ZONE = { 주거: '#fff0a8', 상업: '#f6bcc4', 공업: '#d5c4ec', 기타: '#e6e7e8' };
+let S = { plan: E.sample(), past: [], next: [], offer: null, peek: false, sel: null, pin: null, on: 'dist', log: [], view: null, brush: null, box: null, over: null, starts: {}, draw: null, pen: [], cur: null }, res, saver = null, files = [];
+
+// ---------- 지도 ----------
+const shown = () => S.offer && !S.peek ? S.offer.plan : S.plan;
+const full = p => { const b = E.bbox(p.boundary), m = Math.max(b[2] - b[0], b[3] - b[1]) * .035; return [b[0] - m, -b[3] - m, b[2] - b[0] + 2 * m, b[3] - b[1] + 2 * m]; };
+const path = o => [o.ring, ...(o.holes || [])].map(r => 'M' + pts(r) + 'Z').join('');
+const pts = r => r.map(p => p[0].toFixed(1) + ',' + (-p[1]).toFixed(1)).join(' ');
+// 이름 놓을 자리: 가운데 높이에서 가장 넓은 안쪽
+const spot = o => { const b = E.bbox(o.ring), y = (b[1] + b[3]) / 2, x = E.spans(o, y); let m = [(b[0] + b[2]) / 2, 0]; for (let i = 1; i < x.length; i += 2) if (x[i] - x[i - 1] > m[1]) m = [(x[i] + x[i - 1]) / 2, x[i] - x[i - 1]]; return [m[0], y]; };
+// 꺾인 도로도 이름이 도로 위에 놓이게, 선을 따라 간 자리를 찾음
+const along = (l, k) => { const d = l.slice(1).map((q, i) => Math.hypot(q[0] - l[i][0], q[1] - l[i][1])); let t = d.reduce((a, b) => a + b, 0) * k; for (let i = 0; i < d.length; i++) { if (t <= d[i] && d[i]) return [0, 1].map(j => l[i][j] + (l[i + 1][j] - l[i][j]) * t / d[i]); t -= d[i]; } return l[l.length - 1]; };
+const judge = p => ({ ...E.check(p), hard: E.hurdles(p) });
+const kidsOk = r => { if (S.hood) return true; const d = r.checks.find(k => k.id === 'dist').items; return !!d.length && d[0].status === E.OK && d[1].status !== E.OK; };
+const outline = new WeakMap(), houses = l => { if (!outline.has(l)) outline.set(l, l.map(o => 'M' + pts(o.ring) + 'Z').join('')); return outline.get(l); };
+function draw() {
+  const p = shown(), r = S.offer && !S.peek ? S.offer.res : res, v = S.view || full(p), box = $('map').getBoundingClientRect(), u = Math.max(v[2] / (box.width || 800), v[3] / (box.height || 500)), h = [];
+  const poly = (ring, a) => `<polygon points="${pts(ring)}" ${a}/>`, txt = (x, y, s, size = 13, a = '') => `<text x="${x}" y="${-y}" font-size="${size * u}" stroke-width="${3 * u}" text-anchor="middle" ${a}>${esc(s)}</text>`;
+  const c = r.checks.find(k => k.id === S.on), badOf = k => new Set((c ? c.items : []).filter(i => i.status !== E.OK && i[k]).map(i => i[k])), badRoad = badOf('road'), badPark = badOf('park'), badBuf = badOf('buffer');
+  h.push(`<defs><pattern id="hat" width="${7 * u}" height="${7 * u}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="${7 * u}" height="${7 * u}" fill="#d8321f" opacity=".1"/><line y2="${7 * u}" stroke="#d8321f" stroke-opacity=".55" stroke-width="${1.5 * u}"/></pattern></defs>`);
+  h.push(poly(p.boundary, `fill="#fff" style="filter:drop-shadow(0 ${5 * u}px ${12 * u}px rgba(20,32,27,.16))"`));
+  h.push(`<clipPath id="edge">${poly(p.boundary, '')}</clipPath><g clip-path="url(#edge)">`);
+  [...p.zones].reverse().forEach(z => h.push(`<path d="${path(z)}" fill="${ZONE[z.use]}" fill-rule="evenodd"/>`)); h.push('</g>');
+  if (S.on === 'dist') { const s = r.cell; h.push(`<path fill="url(#hat)" d="${(kidsOk(r) ? r.farHood : r.far).map(q => `M${(q[0] - s / 2).toFixed(1)} ${(-q[1] - s / 2).toFixed(1)}h${s}v${s}h-${s}z`).join('')}"/>`); }
+  if (p.blds) h.push(`<path d="${houses(p.blds)}" fill="#6b6459" fill-opacity=".27" pointer-events="none"/>`);
+  const late = p.news ? `<path d="${houses(p.news)}" fill="#fff" fill-opacity=".55" stroke="#2b3a55" stroke-width="${1.2 * u}" pointer-events="none"/>` : '';
+  (p.areas || []).forEach(o => h.push(`<path d="${path(o)}" fill="#fff" fill-rule="evenodd" stroke="#8b9198" stroke-width="${u}"/>`));
+  p.roads.forEach(o => h.push(`<polyline points="${pts(o.pts)}" fill="none" stroke="${badRoad.has(o.id) ? '#d8321f' : '#a9b2ac'}" stroke-width="${o.w + 2.5 * u}"/>`));
+  p.roads.forEach(o => h.push(`<polyline points="${pts(o.pts)}" fill="none" stroke="${S.sel === o.id || (S.on === 'road' && !o.fixed) ? '#bcd6f7' : badRoad.has(o.id) ? '#ffd9d3' : '#fff'}" stroke-width="${o.w}"/>`));
+  p.buffers.forEach(b => h.push(poly(b.ring, `fill="#8fc98f" stroke="${badBuf.has(b.id) ? '#d8321f' : '#5d9a5a'}" stroke-width="${(badBuf.has(b.id) ? 3 : 1) * u}"`)));
+  p.facs.forEach(f => h.push(poly(f.ring, `fill="#6c767c"`)));
+  p.facs.filter(f => !p.facs.some(k => k.name === f.name && k !== f && E.area(k.ring) > E.area(f.ring))).forEach(f => { const b = E.bbox(f.ring), big = b[2] - b[0] > 90 * u, q = big ? spot(f) : E.center(f.ring); h.push(txt(q[0], big ? q[1] - 4 * u : b[1] - 15 * u, f.name)); });
+  if (S.on === 'dist') p.parks.filter(k => k.type === '어린이공원').forEach(k => { const q = E.center(k.ring); h.push(`<circle cx="${q[0]}" cy="${-q[1]}" r="${E.LAW.child.dist + Math.sqrt(E.area(k.ring)) / 2}" fill="none" stroke="#1d7a45" stroke-opacity=".6" stroke-width="${1.3 * u}" stroke-dasharray="${7 * u} ${5 * u}"/>`); });
+  p.parks.forEach(k => h.push(poly(k.ring, `class="hit" data-id="${esc(k.id)}" fill="#4fae79" stroke="${badPark.has(k.id) ? '#d8321f' : S.sel === k.id ? '#2f7de1' : '#2c7a55'}" stroke-width="${(badPark.has(k.id) || S.sel === k.id ? 4 : 1) * u}"`)));
+  p.parks.filter(k => p.parks.length <= 10 || E.net(k) > 25000 || S.sel === k.id || k.id.startsWith('np')).forEach(k => { const t = E.bbox(k.ring), big = t[2] - t[0] > 70 * u, q = big ? spot(k) : E.center(k.ring); h.push(txt(q[0], big ? q[1] - 4 * u : t[1] - 15 * u, k.name)); });
+  h.push(late); if (p.news && (S.on === 'news' || S.offer)) h.push(`<path d="${r.hard.clash.map(i => 'M' + pts(p.news[i].ring) + 'Z').join('')}" fill="#e08a00" stroke="#fff" stroke-width="${.6 * u}" pointer-events="none"/>`);
+  // 걸림돌
+  if (p.blds && (S.on === 'bld' || S.offer)) h.push(`<path d="${r.hard.hits.map(i => 'M' + pts(p.blds[i].ring) + 'Z').join('')}" fill="#b3261e" stroke="#fff" stroke-width="${.6 * u}" pointer-events="none"/>`);
+  if (S.on === 'cross') r.hard.cross.forEach(q => h.push(`<circle cx="${q[0]}" cy="${-q[1]}" r="${13 * u}" fill="none" stroke="#d8321f" stroke-width="${4 * u}" pointer-events="none"/>`));
+  if (S.on === 'zone') p.zones.filter(z => z.seed).forEach(z => h.push(`<path d="${path(z)}" fill="none" stroke="#d8321f" stroke-width="${3 * u}" pointer-events="none"/>`));
+  // 고치기 전 모습
+  if (S.offer && !S.peek) S.plan.roads.forEach(o => { const n = p.roads.find(k => k.id === o.id); if (n && JSON.stringify(n.pts) !== JSON.stringify(o.pts)) h.push(`<polyline points="${pts(o.pts)}" fill="none" stroke="#14233a" stroke-width="${2 * u}" stroke-dasharray="${9 * u} ${6 * u}"/><polyline points="${pts(n.pts)}" fill="none" stroke="#2f7de1" stroke-width="${3.5 * u}"/>`); });
+  if (S.offer && !S.peek) p.parks.concat(p.buffers).forEach(k => { const o = S.plan.parks.concat(S.plan.buffers).find(x => x.id === k.id); if (!o || JSON.stringify(o.ring) !== JSON.stringify(k.ring)) h.push(poly(k.ring, `fill="none" stroke="#2f7de1" stroke-width="${4 * u}"`)); });
+  if (S.offer && !S.peek && p.zones.length !== S.plan.zones.length) h.push(`<path d="${path(p.zones[0])}" fill="none" stroke="#2f7de1" stroke-width="${4 * u}"/>`);
+  p.roads.forEach(o => h.push(`<polyline class="hit" data-id="${esc(o.id)}" points="${pts(o.pts)}" fill="none" stroke="transparent" stroke-width="${Math.max(o.w, 16 * u)}"/>`));
+  p.roads.filter(o => (p.roads.length > 40 ? /간선/.test(o.cls) : o.cls !== '국지') || S.sel === o.id || (p.roads.length <= 40 && badRoad.has(o.id))).forEach(o => { const a = o.pts[0], z = o.pts[o.pts.length - 1], hor = Math.abs(z[0] - a[0]) > Math.abs(z[1] - a[1]), [x, y] = along(o.pts, hor ? .86 : .92); h.push(txt(Math.max(x, E.bbox(p.boundary)[0] + 26 * u), y - 4 * u, o.name, 11.5, 'style="fill:#5c6a63;font-weight:500"')); });
+  if (S.on === 'gap' && c) c.items.forEach((i, n) => {
+        const m = i.from, e = i.to, col = i.status === E.OK ? '#1d7a45' : '#d8321f';
+    h.push(`<line x1="${m[0]}" y1="${-m[1]}" x2="${e[0]}" y2="${-e[1]}" stroke="${col}" stroke-width="${(i.status === E.OK ? 2 : 4) * u}"/><circle cx="${m[0]}" cy="${-m[1]}" r="${4 * u}" fill="${col}"/><circle cx="${e[0]}" cy="${-e[1]}" r="${4 * u}" fill="${col}"/>`, txt(m[0] + (e[0] - m[0]) * [.5, .3, .7][n % 3], m[1] + (e[1] - m[1]) * [.5, .3, .7][n % 3] + 6 * u, i.gap + 'm', i.status === E.OK ? 13 : 17, `style="fill:${col};font-weight:700"`));
+  });
+  if (S.on === 'ratio' && c) c.items.forEach(i => { const z = p.zones.find(k => k.use === i.use), q = E.center(z.ring); if (i.use === '주거') { q[0] = z.ring[0][0] + 215; } h.push(poly(z.ring, `fill="none" stroke="${i.status === E.OK ? '#1d7a45' : '#d8321f'}" stroke-width="${3 * u}" pointer-events="none"`), txt(q[0], q[1], `${i.use} ${i.value}%`, 18, 'style="font-weight:700"')); });
+  h.push(poly(p.boundary, `fill="none" stroke="#56645c" stroke-width="${1.6 * u}" stroke-dasharray="${16 * u} ${5 * u} ${3 * u} ${5 * u}" pointer-events="none"`));
+  if (S.pin) h.push(`<circle cx="${S.pin[0]}" cy="${-S.pin[1]}" r="${8 * u}" fill="#2f7de1" stroke="#fff" stroke-width="${3 * u}" pointer-events="none"/>`, txt(S.pin[0], S.pin[1] + 14 * u, '여기', 14, 'style="font-weight:700"'));
+  $('map').setAttribute('viewBox', v.join(' ')); $('map').innerHTML = h.join(''); if (S.brush !== null) ghost(); U = u; pen();
+  const len = [5, 10, 20, 50, 100, 200, 500, 1000, 2000].find(m => m / u >= 50) || 5000; $('scale').innerHTML = `${len >= 1000 ? len / 1000 + 'km' : len + 'm'}<i style="width:${(len / u).toFixed(1)}px"></i>`;
+  $('tag').hidden = !(S.offer && !S.peek); $('tag').textContent = S.offer && !S.peek ? `${optName(S.offer.i)} (아직 적용 전)` : '지금 계획';
+}
+
+// ---------- 직접 그리기 ----------
+let U = 1; const P = { cls: '집산', w: E.WIDE.집산, walk: '', type: '어린이공원' }, need = () => S.draw === 'road' ? 2 : 3, dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const rect = (a, b) => [a, [b[0], a[1]], b, [a[0], b[1]]], aim = q => E.snap(S.plan, q, 12 * U, S.pen[S.pen.length - 1], S.draw === 'road');
+const HOW = { road: '지도를 차례로 눌러 점을 찍고, 마지막 점을 한 번 더 누르면 끝납니다. 곧은 도로는 끌어도 됩니다.', park: '끌면 네모 공원이 됩니다. 다른 모양은 둘레를 차례로 누르고 첫 점을 다시 누르세요.' };
+function pen() {   // 그리는 중인 선과 길이
+  let g = $('pen'); if (!g) { g = document.createElementNS('http://www.w3.org/2000/svg', 'g'); g.id = 'pen'; g.setAttribute('pointer-events', 'none'); $('map').append(g); }
+  if (!S.draw || S.offer) return g.innerHTML = ''; const road = S.draw === 'road', l = S.box && !S.pen.length ? (road ? S.box : rect(...S.box)) : [...S.pen, ...(S.cur ? [S.cur] : [])], end = l[l.length - 1]; let t = '';
+  if (l.length > 1) { const m = dist2(end, l[l.length - 2]); t = !road && l.length > 2 ? Math.round(E.area(l)).toLocaleString() + '㎡' : Math.round(m) + 'm'; }
+  g.innerHTML = (road ? `<polyline points="${pts(l)}" fill="none" stroke="#2f7de1" stroke-opacity=".35" stroke-width="${Math.min(80, +P.w || 8)}"/><polyline points="${pts(l)}" fill="none" stroke="#2f7de1" stroke-width="${2.5 * U}"/>` : `<polygon points="${pts(l)}" fill="#4fae79" fill-opacity=".45" stroke="#2f7de1" stroke-width="${2.5 * U}"/>`) +
+    l.map((q, i) => `<circle cx="${q[0]}" cy="${-q[1]}" r="${(i ? 4.5 : 6.5) * U}" fill="#fff" stroke="#2f7de1" stroke-width="${2.5 * U}"/>`).join('') + (t ? `<text x="${end[0]}" y="${-end[1] - 14 * U}" font-size="${15 * U}" stroke-width="${4 * U}" text-anchor="middle" font-weight="700">${t}</text>` : '');
+}
+function endPen(line) {   // 다 그린 선을 계획에 넣음. 잘못되면 찍은 점은 남겨 둠
+  const r = S.draw === 'road' ? E.drawRoad(S.plan, line, P) : E.drawPark(S.plan, line, P.type); S.box = S.cur = null; S.msg = r.error || r.note; S.bad = !!r.error; if (r.error) return paint(); S.pen = []; S.sel = null; commit(r.plan, [r.note]);
+}
+function dot(q) {
+  const l = S.pen, close = k => k && dist2(k, q) < 12 * U; if (l.length >= need() && (close(l[l.length - 1]) || (S.draw === 'park' && close(l[0])))) return endPen(l);
+  if (close(l[l.length - 1])) return; l.push(aim(q)); S.cur = null; S.msg = ''; S.bad = false; brush(); pen();
+}
+const tool = t => { S.draw = t; S.pen = []; S.cur = S.box = S.over = S.brush = S.sel = S.pin = null; S.msg = ''; S.bad = false; paint(); };
+const opt = (l, v) => l.map(t => `<option ${t === v ? 'selected' : ''}>${t}</option>`).join('');
+const penBar = () => (S.draw === 'road' ? `<b>도로 그리기</b><span class="pair"><label for="pc">등급</label><select id="pc">${opt(Object.keys(E.WIDE), P.cls)}</select></span><span class="pair"><label for="pw">도로 폭(m)</label><input id="pw" type="number" min="3" max="80" value="${esc(P.w)}"></span><span class="pair"><label for="ps">보도 폭(m)</label><input id="ps" type="number" min="0" max="20" step="0.5" value="${esc(P.walk)}"></span>` : `<b>공원 그리기</b><span class="pair"><label for="pk">종류</label><select id="pk">${opt(['어린이공원', '근린공원', '소공원', '기타'], P.type)}</select></span>`) +
+  `<button data-pen="end" ${S.pen.length < need() ? 'disabled' : ''}>${S.draw === 'road' ? '이 도로' : '이 공원'} 끝내기</button><button data-pen="back" ${S.pen.length ? '' : 'disabled'}>마지막 점 지우기</button><button data-pen="stop" class="key">그리기 그만하기</button><span role="status" class="${S.bad ? 'bad' : ''}">${esc(S.msg || HOW[S.draw])}</span>`;
+
+// ---------- 용도 칠하기 ----------
+const useName = u => u === '기타' ? '녹지·기타' : u;
+let blk = null, blkKey = '';
+const blocks = () => { const p = S.plan, k = JSON.stringify([p.boundary, p.roads.map(r => [r.pts, r.w]), (p.areas || []).length, p.parks, p.facs]); if (k !== blkKey) { blk = E.blocks(p); blkKey = k; } return blk; };
+function brush() {
+  $('brush').innerHTML = S.offer ? '' : S.draw ? penBar() : S.brush === null ? '<button data-tool="road">도로 그리기</button><button data-tool="park">공원 그리기</button><button data-brush="주거">용도 칠하기</button>' :
+    E.USES.map(u => `<button data-brush="${u}" aria-pressed="${S.brush === u}"><i style="background:${ZONE[u]}"></i>${useName(u)}</button>`).join('') + '<button data-brush="" class="key">칠하기 끝내기</button><span role="status">' + (S.msg || '땅을 누르면 도로로 나뉜 블록이 칠해지고, 끌면 네모로 칠해집니다.') + '</span>';
+  $('map').classList.toggle('paint', S.brush !== null || !!S.draw);
+}
+function ghost() {   // 칠해질 자리 미리 보기
+  let g = $('ghost'); const s = S.box ? { ring: [[S.box[0][0], S.box[0][1]], [S.box[1][0], S.box[0][1]], [S.box[1][0], S.box[1][1]], [S.box[0][0], S.box[1][1]]] } : S.over;
+  if (!g) { g = document.createElementNS('http://www.w3.org/2000/svg', 'path'); g.id = 'ghost'; g.setAttribute('pointer-events', 'none'); g.setAttribute('fill-rule', 'evenodd'); g.setAttribute('vector-effect', 'non-scaling-stroke'); g.setAttribute('stroke', '#14233a'); g.setAttribute('stroke-width', 3); $('map').append(g); }
+  if (S.brush === null || !s) return g.setAttribute('d', ''); g.setAttribute('d', path(s)); g.setAttribute('fill', ZONE[S.brush]); g.setAttribute('fill-opacity', .75);
+}
+function painted(r) { S.box = S.over = null; S.msg = r.error || r.note + ' 마음에 안 들면 되돌리기를 누르세요.'; if (r.error) return paint(); commit(r.plan, [r.note]); }
+
+// ---------- 법 원문 ----------
+// 근거로 보여주는 글. 판정은 엔진의 숫자(LAW)로 하고 이 글은 읽지 않음. 펼친 채로 다시 그려도 닫히지 않게 S.src에 적어 둠
+const ymd = d => { const [y, m, n] = d.split('-'); return `${y}년 ${+m}월 ${+n}일`; };
+const source = id => { const q = E.basis(id); if (!q.length) return ''; const a = q[0];
+  return `<details class="src" data-src="${id}" ${S.src === id ? 'open' : ''}><summary>법 원문 보기</summary>${q.map(k => `<blockquote${k.soft ? ' class="soft"' : ''}><b>${esc(k.art)}</b>${k.soft ? '<i>조정·예외</i>' : k.sum ? '<i>표를 풀어 적은 글</i>' : ''}<br>${esc(k.text).replace(/\n/g, '<br>')}</blockquote>`).join('')}<small>${esc(a.law)} (시행 ${ymd(a.from)}). 국가법령정보센터의 조문과 같은지 ${ymd(a.day)}에 확인했습니다. 법은 바뀔 수 있으니 위 링크에서 지금 조문을 확인하세요. 판정은 이 글을 읽어서 하지 않고, 도구에 넣어 둔 숫자로 합니다.</small></details>`; };
+// ---------- 먼저 고칠 것 ----------
+// 부족이 없을 때의 알림. 값이 모자라 하나도 판정하지 못한 것을 '부족한 항목이 없다'고 하면 문제가 없는 것처럼 읽히므로 따로 말함
+const none = checks => { const ask = checks.filter(c => c.status === E.ASK).length, ok = checks.filter(c => c.status === E.OK).length;
+  return !ok && ask ? ['아직 판정한 항목이 없습니다', `${ask}개 항목 모두 값이 모자라 확인 필요로 남았습니다. 부족한 곳이 없다는 뜻이 아닙니다. 아래 항목을 눌러 무엇이 필요한지 보세요.`]
+    : ['부족한 항목이 없습니다', ask ? `확인 필요로 남은 ${ask}개는 값이 모자라 아직 판정하지 못한 항목입니다. 값을 채운 뒤 결과 한 장을 저장해 보세요.` : '결과 한 장을 저장해 보세요.']; };
+const DO = { ratio: '도로를 눌러 폭을 바꾸거나 도로 그리기로 더 그려보세요.' };
+function todo(r) {
+  const { list, blank } = E.first(S.plan, r.checks), three = list.slice(0, 3);
+  return (three.length ? `<div class="todo"><h2>${three.length > 1 ? `먼저 고칠 것 ${three.length}가지` : '먼저 고칠 것'}</h2><ol>${three.map(c => { const w = ways(c)[0]; return `<li><div><b>${c.name}</b><p>${esc(c.head)}</p>${w ? `<button data-fix="${w[0]}">${w[1]}</button>` : DO[c.id] ? `<p>${DO[c.id]}</p>` : ''}</div></li>`; }).join('')}</ol><small>기준에서 많이 벗어난 순서입니다. 이 순서는 법이 아니라 이 도구가 정했습니다.</small><button id="all" style="width:100%;margin-bottom:10px">고칠 수 있는 것 모두 고친 안 보기</button></div>` : `<div class="todo"><h2>${none(r.checks)[0]}</h2><p>${none(r.checks)[1]}</p></div>`) +
+    (blank.length ? `<div class="blank"><span>${blank.map(b => esc(b.text)).join(', ')} 값이 없습니다. 채우면 더 정확하게 점검합니다.</span><button id="fill">빈 값 채우기</button></div>` : '');
+}
+
+// ---------- 결과표 ----------
+// 겹친 곳 알림이 길면 3줄만 보이고 나머지는 접어 둠. 점검 결과가 화면 아래로 밀리지 않게 함
+const fold = (l, n = 3) => l.length <= n + 1 ? l.map(esc).join('<br>') : `<b>겹친 곳 ${l.length}개</b><br>${l.slice(0, n).map(esc).join('<br>')}<details><summary>나머지 ${l.length - n}개 보기</summary>${l.slice(n).map(esc).join('<br>')}</details>`;
+// 맨 위 한 문장. 문장은 엔진이 만들고, 화면은 짚을 글자만 색으로 칠함
+const say = checks => { const k = E.headline(checks); return esc(k.parts[0]) + (k.parts[1] ? `<em class="${cls[k.status]}">${esc(k.parts[1])}</em>` : '') + esc(k.parts[2]); };
+function panel() {
+  const r = S.offer && !S.peek ? S.offer.res : res, n = s => r.checks.filter(c => c.status === s).length, cur = S.sel && shown();
+  const sk = S.plan.draft && !S.offer, nR = S.plan.roads.length, nP = S.plan.parks.length;
+  if (sk) $('result').innerHTML = `<div class="todo draft"><h2>계획을 그리는 중입니다</h2><ol>${[['도로 그리기', nR ? `${nR}개를 그렸습니다.` : '큰 도로부터 그리면 간격을 맞추기 쉽습니다.'], ['공원 그리기', nP ? `${nP}개를 그렸습니다.` : '도로 사이의 빈 땅에 그립니다.'], ['용도 칠하기', S.plan.zones.some(z => z.seed) ? '칠하지 않은 땅은 주거지역으로 봅니다.' : '칠하지 않으면 모두 주거지역으로 봅니다.']].map(([a, b]) => `<li><div><b>${a}</b><p>${b}</p></div></li>`).join('')}</ol><button id="ready" class="key" style="width:100%;margin:6px 0 10px" ${nR + nP ? '' : 'disabled'}>다 그렸습니다: 점검하기</button></div><p style="font-size:14px;color:var(--sub)">점검한 뒤에도 도로와 공원을 더 그리거나 고칠 수 있습니다.</p>`;
+  else $('result').innerHTML = `<div class="sum"><small>${S.offer && !S.peek ? '고친 안으로 보면' : '지금 계획은'}</small><h2>${say(r.checks)}</h2><div class="bar" aria-hidden="true">${[E.BAD, E.ASK, E.OK].map(s => `<i data-s="${cls[s]}"></i>`.repeat(n(s))).join('')}</div><p>${[E.BAD, E.ASK, E.OK].map(s => `<span>${s} <b>${n(s)}</b></span>`).join('')}</p></div>` +
+    (r.conflicts.length ? `<div class="warn">${fold(r.conflicts)}</div>` : '') +
+    (S.offer ? '' : todo(r)) +
+    ['교통', '공원녹지'].map(g => `<h3>${g}</h3>` + r.checks.filter(c => c.group === g).map(c => {
+      const f = INFO[c.id], on = S.on === c.id, bad = c.items.filter(i => i.status !== E.OK), list = bad.length ? bad : c.items;
+      return `<div class="item" ${on ? 'data-on' : ''}><button data-check="${c.id}" aria-expanded="${on}"><b>${c.name}</b><em class="${cls[c.status]}">${c.status}</em><span>${esc(c.head)}</span></button>` + (on ? `<div class="more"><p>${f.why}</p>${list.length ? `<ul>${list.slice(0, 8).map(i => `<li>${esc(i.text)}</li>`).join('')}${list.length > 8 ? `<li>그 밖에 ${list.length - 8}개</li>` : ''}</ul>` : ''}<small>근거: <a href="${encodeURI(E.basis(c.id)[0].url)}" target="_blank" rel="noopener">${f.law[0]}</a> ${f.art}${f.ours ? '<br>' + f.ours : ''}</small>${source(c.id)}${S.offer ? '' : ways(c).map(w => `<button data-fix="${w[0]}">${w[1]}</button>`).join(' ')}</div>` : '') + '</div>';
+    }).join('')).join('') + '<h3>걸림돌</h3><p style="font-size:14px;color:var(--sub);margin-bottom:6px">이 계획을 실제로 만들 때 부딪히는 것입니다. 좋고 나쁨은 판정하지 않고 세기만 합니다.</p>' + r.hard.items.map(c => {
+      const on = S.on === c.id; return `<div class="item" ${on ? 'data-on' : ''}><button data-check="${c.id}" aria-expanded="${on}"><b>${c.name}</b><em class="n">${c.short}</em><span>${esc(c.head)}</span></button>` + (on ? `<div class="more"><p>${HINT[c.id][0]}</p>${c.list.length ? `<ul>${c.list.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : ''}<small>${HINT[c.id][1]}</small></div>` : '') + '</div>'; }).join('');
+  // 고른 것
+  const o = cur && (cur.roads.find(x => x.id === S.sel) || cur.parks.find(x => x.id === S.sel));
+  $('picked').innerHTML = S.offer || S.draw || S.brush !== null ? '' : !o ? (S.pin ? '<span>파란 점에 넣을 것을 고르세요.</span><button data-add="어린이공원">어린이공원</button><button data-add="소공원">소공원</button><button data-add="근린공원">근린공원</button>' : '<span class="sub">도로나 공원을 끌면 옮겨지고 바로 다시 점검합니다. 빈 곳을 누르면 공원을 넣을 수 있습니다.</span>') :
+    o.pts ? `<b>${esc(o.name)}</b>${o.fixed ? '<span>이미 있는 도로</span>' : ''}<label for="rc">등급${o.how && o.how.cls === '짐작' ? '(짐작)' : o.how && o.how.cls === '레이어' ? '(레이어 이름)' : ''}</label><select id="rc">${['주간선', '보조간선', '집산', '국지'].map(t => `<option ${t === o.cls ? 'selected' : ''}>${t}</option>`).join('')}</select><label for="rw">도로 폭(m)</label><input id="rw" type="number" min="3" max="80" value="${o.w}"><label for="rs">보도 폭(m)</label><input id="rs" type="number" min="0" max="20" step="0.1" value="${o.walk ?? ''}">${o.fixed ? '' : '<button id="rmr">이 도로 빼기</button>'}` :
+    `<b>${esc(o.name)}</b><label for="pt">종류</label><select id="pt">${['어린이공원', '근린공원', '소공원', '기타'].map(t => `<option ${t === o.type ? 'selected' : ''}>${t}</option>`).join('')}</select><span>${Math.round(E.net(o)).toLocaleString()}㎡</span><button id="rm">이 공원 빼기</button>`;
+  // 고친 안
+  const f = S.offer; $('offer').hidden = !f; $('brush').hidden = !!f; $('picked').hidden = !!f || !!S.draw || S.brush !== null;
+  if (f) {
+    const all = [res, ...f.alts.map(k => k.res)], cols = all.map((_, i) => i ? optName(i - 1) : '지금'), at = S.peek ? 0 : f.i + 1, same = l => l.every(x => x === l[0]);
+    const row = (n, l) => `<tr><th scope="row">${n}</th>${l.map(x => `<td>${x}</td>`).join('')}</tr>`;
+    const c1 = res.checks.map((c, i) => all.map(k => k.checks[i])).filter(l => !same(l.map(c => c.status + c.head))).map(l => row(l[0].name, l.map(c => `<b class="${cls[c.status]}">${c.status}</b><small>${esc(c.head)}</small>`)));
+    const c2 = res.hard.items.map((c, i) => all.map(k => k.hard.items[i])).filter(l => !same(l.map(c => c.short + c.head))).map(l => row(l[0].name, l.map(c => `<b>${c.short}</b><small>${esc(c.head)}</small>`)));
+    const part = s => `<tr class="part"><th colspan="${cols.length + 1}">${s}</th></tr>`;
+    $('offer').innerHTML = `<h2>${f.alts.length > 1 ? '두 가지 안이 있습니다' : '이렇게 고치면 어떨까요?'}</h2><div class="row pick" role="group" aria-label="지도에 볼 안">${f.alts.map((k, i) => `<button data-opt="${i}" aria-pressed="${at === i + 1}">${optName(i)} 보기</button>`).join('')}<button data-opt="-1" aria-pressed="${!at}">지금 계획 보기</button></div><p>${esc(f.note)}</p>
+      ${c1.length || c2.length ? `<table><thead><tr><th></th>${cols.map((c, i) => `<th scope="col" ${i === at ? 'data-now' : ''}>${c}</th>`).join('')}</tr></thead><tbody>${c1.length ? part('기준에 맞는지') + c1.join('') : ''}${c2.length ? part('걸림돌') + c2.join('') : ''}</tbody></table>` : '<p>점검 결과와 걸림돌은 달라지지 않습니다.</p>'}
+      ${f.res.conflicts.length ? `<p class="bad">${f.res.conflicts.map(esc).join(', ')}</p>` : ''}${f.alts.length > 1 ? '<p>어느 안이 나은지는 직접 정하세요. 지도에서 빨간 건물이 헐어야 하는 건물입니다.</p>' : ''}<div class="row" style="margin-top:10px"><button class="key" id="yes" ${S.peek ? 'disabled' : ''}>${f.alts.length > 1 ? optName(f.i) + ' 적용' : '적용'}</button><button id="no">취소</button></div>`;
+  }
+  $('planName').textContent = S.plan.name; if (document.activeElement !== $('pop')) $('pop').value = S.plan.pop || '';
+  $('undo').disabled = !S.past.length || !!f; $('redo').disabled = !S.next.length || !!f; $('one').disabled = !!S.plan.draft;
+  const g = r.checks.length && S.on; $('legend').innerHTML = [...Object.keys(ZONE).filter(z => S.plan.zones.some(k => k.use === z)).map(z => [ZONE[z], z]), ['#4fae79', '공원'], ...(S.plan.buffers.length ? [['#8fc98f', '완충녹지']] : []), ...(S.plan.blds ? [['#c3c0b8', '이미 있는 건물']] : []), ...(S.plan.news ? [['#c9d0dc', '계획 건물']] : []), ...(S.plan.news && (g === 'news' || f) ? [['#e08a00', '겹치는 계획 건물']] : []), ...(S.plan.blds && (g === 'bld' || f) ? [['#b3261e', '헐어야 하는 건물']] : []), ...(g === 'dist' ? [['#eda99c', kidsOk(r) ? '근린공원이 먼 주거지' : '어린이공원이 먼 주거지']] : [])].map(([c, t]) => `<span><i style="background:${c}"></i>${useName(t)}</span>`).join('');
+  $('log').innerHTML = S.log.slice(-8).map(m => `<p class="${m.me ? 'me' : ''}">${m.who ? `<small>${m.who}</small>` : ''}${esc(m.t)}${m.next ? `<br><button data-next="${m.next}" style="margin-top:8px">${NEXT[m.next]}</button>` : ''}</p>`).join(''); $('log').scrollTop = 1e6;
+}
+const paint = () => { draw(); panel(); brush(); };
+const calc = () => { res = judge(S.plan); paint(); keep(); };
+const bare = p => { if (!p) return null; const { blds, news, ...k } = p; return k; }, pack = o => ({ plan: S.plan, start: bare(S.starts[S.plan.sid]), ...o });
+const keep = () => { try { localStorage.setItem('district-check-1', JSON.stringify(pack({}))); } catch (e) {} };
+// 올린 직후의 계획을 기억해 두고 결과 한 장에서 견줌
+  const mark = p => { p.sid = p.sid || String(Date.now()); S.starts[p.sid] = p; return p; };
+const commit = (p, did) => { if (did) p.log = [...(S.plan.log || []), ...did.filter((d, i) => i || d !== (S.plan.log || []).slice(-1)[0])]; S.past.push(S.plan); if (S.past.length > 40) S.past.shift(); S.next = []; S.plan = p; S.offer = null; S.peek = false; S.pin = null; calc(); };
+const NEXT = { ...Object.fromEntries([...Object.values(INFO).filter(k => k.fix).map(k => k.fix), TYPE, GROW, HOOD]), fixAll: '모두 고친 안 보기' };
+const tell = (t, who, more) => { S.log.push({ t, who, ...more }); panel(); $('log').scrollIntoView({ block: 'nearest' }); };
+const step = back => { const [a, b] = back ? [S.past, S.next] : [S.next, S.past]; if (!a.length) return false; b.push(S.plan); S.plan = a.pop(); S.offer = null; S.sel = null; S.pin = null; S.view = null; S.pen = []; S.cur = S.box = null; S.msg = ''; S.bad = false; if (S.plan.draft) S.on = null; calc(); return true; };
+const optName = i => S.offer && S.offer.alts.length > 1 ? `${i + 1}안` : '고친 안';
+const choose = (alts, i) => { S.offer = { ...alts[i], alts, i }; };
+function offer(r, who, less) {
+  S.brush = S.draw = null; S.pen = [];
+  if (r.error) { paint(); return tell(r.error, who); }
+  const alts = [r, r.alt].filter(Boolean).map(k => ({ plan: k.plan, note: k.note, did: k.did || [k.note.split(/(?<=다\.)\s/)[0]], res: judge(k.plan) })); choose(alts, less && alts[1] ? 1 : 0); S.peek = false; S.sel = null; S.pin = null; paint();
+  narrow.matches ? $('sheet').scrollIntoView({ block: 'start' }) : $('offer').scrollIntoView({ block: 'nearest' });   // 좁은 화면에서는 지도부터 보이게 올림. 비교표는 지도 바로 아래에 있음
+}
+
+// ---------- 부탁 처리: 글을 정해진 기능으로 이어 주기만 하고, 계산과 수정은 engine.js가 함 ----------
+const byName = (list, n) => n && list.find(x => x.name === n) || n && list.find(x => x.name.includes(n));
+function run(a, who) {
+  const p = S.plan, road = byName(p.roads, a.road), park = byName(p.parks, a.park), sel = S.sel;
+  const show = id => { if (id && (INFO[id] || HINT[id])) S.on = id; };
+  const go = { fixGap: ['gap', () => E.fixGap(p, (road || {}).id)], fixWalk: ['walk', () => E.fixWalk(p)], fixSize: ['size', () => E.fixSize(p)], fixBuffer: ['buffer', () => E.fixBuffer(p)], fixAll: [null, () => E.fixAll(p)], bestPark: ['dist', () => { const d = res.checks.find(k => k.id === 'dist').items; return E.bestPark(p, a.type || (d.length && d[0].status === E.OK ? '근린공원' : '어린이공원')); }],
+    typeParks: ['dist', () => E.typeParks(p)], growPark: ['dist', () => E.growPark(p)], hoodPark: ['dist', () => E.bestPark(p, '근린공원')],
+    addPark: ['dist', () => S.pin ? E.addPark(p, S.pin, a.type) : a.here ? { error: '먼저 지도에서 넣을 자리를 눌러주세요. 파란 점이 생기면 다시 부탁해 주세요.' } : E.bestPark(p, a.type)],
+    setUse: [null, () => S.pin ? E.paint(p, blocks(), S.pin, a.use) : { error: '먼저 지도에서 바꿀 땅을 눌러주세요. 파란 점이 생기면 다시 부탁해 주세요. 여러 곳은 용도 칠하기가 더 편합니다.' }],
+    removePark: ['dist', () => E.removePark(p, (park || {}).id || sel)], moveRoad: ['gap', () => { const id = (road || {}).id || sel, m = Math.max(-1000, Math.min(1000, +a.meters || 0)); return m ? E.moveRoad(p, id, m) : { error: '몇 m 옮길지 알려주세요.' }; }] }[a.action];
+  S.hood = ['growPark', 'hoodPark'].includes(a.action) || a.type === '근린공원';
+  if (go) { show(go[0]); return offer(go[1](), who, a.less); }
+  if (a.action === 'undo') return tell(step(true) ? '방금 바꾼 것을 되돌렸습니다.' : '되돌릴 것이 없습니다.', who);
+  if (a.action === 'first') { const l = E.first(p, res.checks).list.slice(0, 3); return tell(l.length ? `기준에서 많이 벗어난 순서입니다.\n${l.map((c, i) => `${i + 1}. ${c.name}: ${c.head}`).join('\n')}` : none(res.checks).join('. ').replace(/\.\.$/, '.'), who, { next: l.map(c => ways(c)[0]).filter(Boolean).map(w => w[0])[0] || null }); }
+  if (a.action === 'dragPark') return tell('공원은 지도에서 직접 끌어 옮길 수 있습니다. 옮기면 바로 다시 점검합니다.', who);
+  // 답변 아래에 붙일 고치기 단추와 숫자 대조
+  const now = res.checks.find(k => k.id === a.check), more = { next: NEXT[a.next] ? a.next : now && now.status !== E.OK && INFO[now.id] ? (ways(now)[0] || [null])[0] : null };
+  const hard = a.action === 'explain' && res.hard.items.find(k => k.id === a.check);
+  if (hard) { show(hard.id); paint(); return tell(`${hard.name}: ${hard.short}\n${hard.head}\n${HINT[hard.id].join('\n')}`, who, more); }
+  if (a.action === 'explain') { const c = res.checks.find(k => k.id === a.check) || res.checks.find(k => k.id === S.on) || res.checks[0]; show(c.id); paint(); return tell(`${c.name}: ${c.status}\n${c.head}\n${INFO[c.id].why}\n근거: ${INFO[c.id].law[0]} ${INFO[c.id].art}`, who, more); }
+  tell('아직 할 수 없는 부탁입니다. 도로 옮기기, 간격 맞추기, 공원 넣기·넓히기·빼기·종류 나누기, 보도와 완충녹지 넓히기, 찍은 땅의 용도 바꾸기를 부탁할 수 있습니다.', who);
+}
+function ask(t) {
+  t = t.trim().slice(0, 300); if (!t) return;
+  if (S.offer) { S.offer = null; S.peek = false; }
+  S.log.push({ t, me: 1 }); $('say').value = ''; paint(); run(E.parse(t));
+}
+
+// ---------- 끌기와 누르기 ----------
+let drag = null; const at = e => { const q = new DOMPoint(e.clientX, e.clientY).matrixTransform($('map').getScreenCTM().inverse()); return [q.x, -q.y]; };
+$('map').addEventListener('pointerdown', e => { if (e.button) return; if (S.draw && !S.offer) { drag = { pen: true, from: at(e), x: e.clientX, y: e.clientY }; return; } if (S.brush !== null && !S.offer) { drag = { brush: true, from: at(e), x: e.clientX, y: e.clientY }; return; } const t = e.target.closest('.hit'); drag = { id: t && !S.offer ? t.dataset.id : null, from: at(e), x: e.clientX, y: e.clientY, base: S.plan, view: S.view || full(S.plan), moved: false }; });
+addEventListener('pointermove', e => {
+  if (!drag) return; if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return; drag.moved = true;
+  if (drag.pen) { if (S.pen.length) S.cur = aim(at(e)); else { const a = aim(drag.from); S.box = [a, E.snap(S.plan, at(e), 12 * U, S.draw === 'road' ? a : null, S.draw === 'road')]; } return pen(); }
+  if (drag.brush) { S.box = [drag.from, at(e)]; return ghost(); }
+  const q = at(e), dx = q[0] - drag.from[0], dy = q[1] - drag.from[1];
+  if (!drag.id) { if (!S.view) return; S.view = [S.view[0] - dx, S.view[1] + dy, S.view[2], S.view[3]]; return draw(); }
+  const o = drag.base.roads.find(r => r.id === drag.id); S.sel = drag.id;
+  if (o) { const n = E.normal(o.pts), d = Math.round((dx * n[0] + dy * n[1]) / 5) * 5, m = E.moveRoad(drag.base, o.id, d); if (m.plan) S.plan = m.plan; }
+  else { const n = E.clone(drag.base), k = n.parks.find(r => r.id === drag.id); const mv = p => [p[0] + Math.round(dx), p[1] + Math.round(dy)]; k.ring = k.ring.map(mv); if (k.holes) k.holes = k.holes.map(q => q.map(mv)); if (E.inside(E.center(k.ring), n.boundary)) S.plan = n; }
+  if (!drag.wait) { drag.wait = true; requestAnimationFrame(() => { if (drag) drag.wait = false; res = judge(S.plan); draw(); }); }
+});
+addEventListener('pointerup', e => {
+  if (!drag) return; const d = drag; drag = null;
+  if (d.pen) { if (!d.moved || S.pen.length) return dot(at(e)); const b = S.box; return endPen(S.draw === 'road' ? b : rect(...b)); }
+  if (d.brush) return painted(d.moved ? E.paintBox(S.plan, d.from, at(e), S.brush) : E.paint(S.plan, blocks(), d.from, S.brush));
+  if (d.moved) { if (d.id && S.plan !== d.base) { const n = S.plan; S.plan = d.base; S.pin = null; commit(n, [`${E.J((n.roads.concat(n.parks).find(k => k.id === d.id) || {}).name, '을/를')} 지도에서 직접 옮겼습니다.`]); } return; }
+  if (S.offer) return;
+  S.sel = d.id; S.pin = d.id || !E.inside(d.from, S.plan.boundary) ? null : d.from; paint();
+});
+addEventListener('pointercancel', () => { if (!drag) return; S.box = S.cur = null; if (drag.base) S.plan = drag.base; drag = null; calc(); });
+$('map').addEventListener('pointermove', e => { if (S.draw && !S.offer && !drag && e.pointerType !== 'touch') { S.cur = aim(at(e)); return pen(); } if (S.brush === null || S.offer || drag || e.pointerType === 'touch') return; const s = E.blockAt(blocks(), at(e)); if (s !== S.over) { S.over = s; ghost(); } });
+$('map').addEventListener('pointerleave', () => { if (S.draw && !drag) { S.cur = null; pen(); } if (S.brush !== null && !drag) { S.over = null; ghost(); } });
+$('brush').addEventListener('input', e => { const k = { pw: 'w', ps: 'walk' }[e.target.id]; if (k) { P[k] = e.target.value; pen(); } if (e.target.id === 'pc') { P.cls = e.target.value; $('pw').value = P.w = E.WIDE[P.cls]; pen(); } if (e.target.id === 'pk') P.type = e.target.value; });
+$('brush').onclick = e => { const g = e.target.closest('[data-tool]'), q = e.target.dataset.pen; if (g) return tool(g.dataset.tool); if (q === 'stop') return tool(null); if (q === 'end') return endPen(S.pen); if (q === 'back') { S.pen.pop(); S.cur = null; S.msg = ''; S.bad = false; brush(); return pen(); } const b = e.target.closest('[data-brush]'); if (!b) return; S.brush = b.dataset.brush || null; S.msg = ''; S.sel = S.pin = S.over = null; paint(); };
+addEventListener('keydown', e => { if (S.draw && !document.querySelector('dialog[open]') && !/INPUT|SELECT|BUTTON/.test(e.target.tagName)) { if (e.key === 'Enter' && S.pen.length >= need()) return endPen(S.pen); if (e.key === 'Backspace' && S.pen.length) { S.pen.pop(); brush(); return pen(); } if (e.key === 'Escape') return tool(null); } if (e.key === 'Escape' && S.brush !== null) { S.brush = S.box = S.over = null; drag = null; paint(); } });
+const zoom = k => { const v = S.view || full(S.plan), w = v[2] * k, h = v[3] * k; S.view = [v[0] + (v[2] - w) / 2, v[1] + (v[3] - h) / 2, w, h]; draw(); };
+
+// ---------- 단추 ----------
+$('zin').onclick = () => zoom(.7); $('zout').onclick = () => zoom(1 / .7); $('zfit').onclick = () => { S.view = null; draw(); };
+$('undo').onclick = () => step(true); $('redo').onclick = () => step(false);
+$('pop').onchange = e => { const n = E.clone(S.plan); n.pop = Math.max(0, +e.target.value || 0); commit(n); };
+$('ask').onsubmit = e => { e.preventDefault(); ask($('say').value); };
+$('chips').innerHTML = ['무엇부터 고치면 좋을까?', '학교 피해서 도로 간격 맞춰줘', '건물 덜 헐게 도로 간격 맞춰줘', '공원이 부족한 곳에 어린이공원 넣어줘', '도로율이 왜 부족해?'].map(t => `<button data-say="${t}">${t}</button>`).join('');
+$('log').onclick = e => { const b = e.target.closest('[data-next]'); if (b) { S.offer = null; S.peek = false; run({ action: b.dataset.next }); } };
+$('chips').onclick = e => { const b = e.target.closest('[data-say]'); if (b) { const t = b.dataset.say; if (S.offer) S.offer = null; S.log.push({ t, me: 1 }); run(E.parse(t)); } };
+$('result').addEventListener('toggle', e => { if (e.target.dataset && e.target.dataset.src) S.src = e.target.open ? e.target.dataset.src : S.src === e.target.dataset.src ? null : S.src; }, true);   // 펼친 원문을 기억함 (toggle은 위로 올라오지 않아 capture로 받음)
+$('result').onclick = e => { const c = e.target.closest('[data-check]'), f = e.target.closest('[data-fix]'); if (c) { S.hood = false; S.on = S.on === c.dataset.check ? null : c.dataset.check; paint(); } else if (f) run({ action: f.dataset.fix }); else if (e.target.id === 'all') run({ action: 'fixAll' }); else if (e.target.id === 'fill') review(); else if (e.target.id === 'ready') { tool(null); review(true); } };
+$('offer').onclick = e => { const i = e.target.id; if (i === 'yes') { commit(S.offer.plan, S.offer.did); tell('적용했습니다. 마음에 안 들면 되돌리기를 누르세요.'); } else if (i === 'no') { S.offer = null; S.peek = false; paint(); } else if (e.target.dataset.opt) { const k = +e.target.dataset.opt; S.peek = k < 0; if (k >= 0) choose(S.offer.alts, k); paint(); $('offer').querySelector(`[data-opt="${k}"]`).focus({ preventScroll: true }); } };
+$('picked').onclick = e => { const a = e.target.dataset.add; if (a) run({ action: 'addPark', type: a }); else if (e.target.id === 'rm') run({ action: 'removePark' }); else if (e.target.id === 'rmr') { const r = E.removeRoad(S.plan, S.sel); if (r.error) return tell(r.error); S.sel = null; commit(r.plan, [r.note]); } };
+$('picked').onchange = e => { const n = E.clone(S.plan); if (e.target.id === 'pt') { const k = n.parks.find(x => x.id === S.sel); k.type = e.target.value; E.setHow(k, 'type'); return commit(n); } const r = n.roads.find(x => x.id === S.sel), v = parseFloat(e.target.value); if (!r) return; if (e.target.id === 'rc') { r.cls = e.target.value; E.setHow(r, 'cls'); return commit(n); } if (e.target.id === 'rw') { if (!(v >= 3)) return panel(); r.w = Math.min(80, v); E.setHow(r, 'w'); return commit(n, [`${r.name} 폭을 ${r.w}m로 바꿨습니다.`]); } r.walk = v >= 0 ? v : null; E.setHow(r, 'walk'); commit(n); };
+
+// ---------- 파일 ----------
+$('open').onclick = () => $('dlg').showModal(); $('close').onclick = () => $('dlg').close(); $('oclose').onclick = () => $('out').close();
+$('blank').onclick = () => { const r = E.blank($('bw').value, $('bh').value); $('berr').textContent = r.error || ''; if (r.error) return; r.plan.draft = true; open(r.plan, []); S.on = null; $('dlg').close(); tool('road'); };
+$('demo').onclick = () => { open(E.sample(), []); $('dlg').close(); };
+function open(p, notes) { S.past.push(S.plan); mark(p); S.next = []; S.plan = p; S.offer = S.sel = S.pin = S.view = S.brush = S.draw = S.cur = S.box = null; S.pen = []; S.on = 'dist'; S.hood = false; S.log = notes.map(t => ({ t })); calc(); }
+async function take(list) {
+  $('ferr').textContent = '';
+  for (const f of list) { try { if (f.size > 2e7) throw 0;
+    if (/\.(dxf|dwg)$/i.test(f.name)) { const d = E.dxfText(await f.arrayBuffer()), err = d.error || putCad(f.name, d.text); if (err) $('ferr').textContent = err; continue; }
+    const data = JSON.parse(await f.text()); if (!data || !data.type) throw 0; files.push(...E.split(f.name, data)); } catch (e) { $('ferr').textContent = `${f.name}은 읽을 수 없습니다. 20MB보다 작은 GeoJSON이나 DXF 파일인지 확인해 주세요.`; } }
+  flist();
+}
+// 캐드 도면: 레이어마다 한 줄로 나누어 무엇인지 고르게 함. 단위를 바꾸면 다시 읽되, 골라 둔 것은 그대로 둠
+const cads = {}, ofCad = k => files.filter(f => f.cad && f.cad.src === k);
+function putCad(name, text, unit) {
+  const r = E.fromDxf(name, text, unit); if (r.error) return r.error; const src = r.files[0].cad.src, old = ofCad(src);
+  r.files.forEach(f => { const o = old.find(k => k.name === f.name); if (o) f.layer = o.layer; }); r.files.sort((a, b) => (a.layer === E.SKIP) - (b.layer === E.SKIP));
+  files = files.filter(f => !old.includes(f)).concat(r.files); cads[src] = { text, unit: r.unit, how: r.how, notes: r.notes }; return '';
+}
+function cadBox(k) {
+  const c = cads[k], z = E.cadSize(ofCad(k)), m = v => Math.round(v).toLocaleString(), n = ofCad(k).filter(f => f.layer !== E.SKIP).length;
+  return `<div class="cad"><b>캐드 도면: ${esc(k)}</b><label>도면 단위 <select data-unit="${esc(k)}" aria-label="${esc(k)} 도면 단위">${[...new Set(['mm', 'cm', 'm', c.unit])].map(u => `<option ${u === c.unit ? 'selected' : ''}>${u}</option>`).join('')}</select> <span>${esc(c.how)}</span></label>
+    <p>${z ? `쓰는 레이어 ${n}개의 크기는 <b>가로 ${m(z[0])}m, 세로 ${m(z[1])}m</b>입니다. 실제 구역과 다르면 단위를 바꿔주세요.` : '쓰는 레이어가 없습니다. 아래에서 레이어가 무엇인지 골라주세요.'}</p>
+    <p>이름으로 알아본 레이어는 미리 골라 두었습니다. 도로는 양쪽 경계선이 아니라 <b>중심선</b>을 그린 레이어만 골라주세요.</p>${c.notes.map(t => `<p>${esc(t)}</p>`).join('')}</div>`;
+}
+function flist() { $('flist').innerHTML = files.map((f, i) => `${f.cad && !(files[i - 1] && files[i - 1].cad && files[i - 1].cad.src === f.cad.src) ? cadBox(f.cad.src) : ''}<div class="frow"><span>${esc(f.name)}${f.cad ? ` <small>선·면 ${f.count.toLocaleString()}개</small>` : ''}</span>${f.auto ? '<span>종류가 이미 적힌 파일</span>' : `<select data-i="${i}" aria-label="${esc(f.name)} 종류"><option value="">무엇인가요?</option>${[...E.LAYERS, E.SKIP].map(l => `<option ${l === f.layer ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</div>${f.cad && f.layer === '도로' && !f.data.features[0].properties['폭'] && f.data.features.some(x => /Line/.test(x.geometry.type)) ? `<div class="frow fw"><label for="fw${i}">이 레이어 도로의 폭(m). 비워두면 8m로 짐작합니다.</label><input id="fw${i}" data-w="${i}" type="number" min="3" max="80" step="0.5" inputmode="decimal" value="${f.w || ''}"></div>` : ''}`).join(''); $('load').disabled = !files.length || files.some(f => !f.auto && !f.layer); }
+$('files').onchange = e => { take([...e.target.files]); e.target.value = ''; }; $('flist').onchange = e => { const u = e.target.dataset.unit; if (e.target.dataset.w) return void (files[e.target.dataset.w].w = e.target.value); if (u) { const err = putCad(u, cads[u].text, e.target.value); $('ferr').textContent = err || ''; } else files[e.target.dataset.i].layer = e.target.value; flist(); const k = u ? $('flist').querySelector('[data-unit]') : $('flist').querySelector(`[data-i="${e.target.dataset.i}"]`); if (k) k.focus(); };
+$('drop').ondragover = e => e.preventDefault(); $('drop').ondrop = e => { e.preventDefault(); take([...e.dataTransfer.files]); };
+$('load').onclick = () => { const e = readIn({}); if (e) return $('ferr').textContent = e; $('dlg').close(); $('chk').showModal(); $('chk').scrollTop = 0; };
+// ---------- 읽은 값 확인 ----------
+let D = null;   // { plan, fresh, link, cols, used, notes }
+function readIn(link) {
+  let r; try { r = E.fromGeo(files, 0, link); } catch (e) { r = { error: '도형을 읽다가 문제가 생겼습니다. 파일을 다시 저장해 보세요.' }; } if (r.error) return r.error;
+  if (D && D.fresh) { r.plan.name = D.plan.name; r.plan.pop = D.plan.pop; } else if (files.length === 1 || files[0].cad) r.plan.name = (files[0].cad ? files[0].cad.src : files[0].name).replace(/\.(geo)?json$|\.dxf$/i, '').slice(0, 40);
+  D = { ...r, fresh: true, link }; D.notes = [...r.notes.filter(t => !/짐작|흔한 폭|종류를 알 수 없는/.test(t)), ...[...new Set(files.filter(f => f.cad).map(f => f.cad.src))].flatMap(k => cads[k] ? cads[k].notes : [])]; check(); return '';
+}
+function review(first) { D = { plan: E.clone(S.plan), fresh: false, first: !!first, notes: [] }; check(); $('chk').showModal(); $('chk').scrollTop = 0; }
+function check(msg) {
+  const p = D.plan, r = E.review(p), c = (n, t) => n ? `<span class="ask">${t}</span>` : '', cnt = n => n.toLocaleString(), warn = [...D.notes, ...r.odd], L = D.link || {};
+  const inp = (id, l, v, a = '') => `<label for="${id}">${l}<input id="${id}" type="number" min="0" step="0.5" inputmode="decimal" value="${v ?? ''}" ${a}></label>`, line = (t, b) => `<div class="ln"><b>${t}</b><div>${b}</div></div>`, sec = (t, n, b) => `<section><h3>${t}<span>${n}</span></h3>${b}</section>`;
+  const link = l => { const o = D.cols && D.cols[l], k = o && Object.keys(o); return !k || !k.length || r.cad ? '' : `<details ${D.open === l || k.length > 1 && ['w', 'type', 'use'].some(a => a in E.LINK[l] && !D.used[l][a]) ? 'open' : ''}><summary>파일의 어느 칸을 읽을지 직접 고르기</summary><div class="set">${Object.entries(E.LINK[l]).map(([a, t]) => `<label for="lk-${l}-${a}">${t}<select id="lk-${l}-${a}" data-l="${l}" data-a="${a}"><option value="">${D.used[l][a] ? '자동' : '못 찾음'}</option>${k.map(q => `<option value="${esc(q)}" ${D.used[l][a] === q ? 'selected' : ''}>${esc(q)} (예: ${esc(o[q])})</option>`).join('')}</select></label>`).join('')}</div><p style="font-size:14px;color:var(--sub)">칸을 바꾸면 파일을 다시 읽어서, 아래에서 한꺼번에 넣은 값은 지워집니다.</p></details>`; };
+  const kinds = ['주간선', '보조간선', '집산', '국지'].map(k => [k, p.roads.filter(o => o.cls === k).length]).filter(k => k[1]), etc = p.parks.filter(k => k.type === '기타');
+  $('cbody').innerHTML = `<p>${D.fresh ? '잘못 읽은 값이 있으면 점검 결과도 달라집니다. 비워두고 넘어가면 그 항목은 확인 필요로 남습니다.' : '빈 값이나 짐작한 값을 한꺼번에 채울 수 있습니다.'}</p>
+    <div class="top"><label for="cname">계획 이름<input id="cname" maxlength="40" value="${esc(p.name)}"></label><label for="cpop">계획 인구(명)<input id="cpop" type="number" min="0" step="100" inputmode="numeric" value="${p.pop || ''}" placeholder="모르면 비워두기"></label></div>
+    ${warn.length ? `<div class="warn">${warn.map(esc).join('<br>')}</div>` : ''}
+    ${sec('도로', p.roads.length ? `${cnt(r.roads)}개` : r.areas ? '면으로 그린 도로만 있음' : '없음', !p.roads.length ? link('도로') : link('도로') +
+      line('등급', `<p>${kinds.map(k => `${k[0]} ${k[1]}개`).join(', ')}${r.cls.guess ? `<br>${c(1, `${r.cls.guess}개는 등급이 없어 폭으로 짐작했습니다.`)}` : ''}${r.cls.layer ? `<br>${r.cls.layer}개는 캐드 레이어 이름에서 읽었습니다.` : ''}</p>${r.cls.guess || r.cls.bulk ? `<div class="set">${inp('c1', '집산 (m부터)', (D.cut || [12])[0])}${inp('c2', '보조간선 (m부터)', (D.cut || [0, 20])[1])}${inp('c3', '주간선 (m부터)', (D.cut || [0, 0, 35])[2])}<button id="cset">이 기준으로 정하기</button></div>` : ''}`) +
+      (r.w.guess || r.w.layer ? line('폭', `<p>${r.w.guess ? c(1, `${r.w.guess}개는 폭이 없어 등급별로 흔한 폭을 넣었습니다.`) + '<br>' : ''}${r.w.layer ? `${r.w.layer}개는 캐드 레이어 이름에서 읽었습니다.<br>` : ''}점검을 시작한 뒤 도로를 눌러 하나씩 고칠 수 있습니다.</p>`) : '') +
+      line('보도 폭', r.walk.none || r.walk.bulk ? `<p>${r.walk.none ? c(1, `${r.walk.none}개는 값이 없습니다.`) : `${r.walk.bulk}개를 한꺼번에 넣었습니다.`} 한쪽 보도의 폭을 등급별로 적으면 한꺼번에 들어갑니다.</p><div class="set">${kinds.map(([k]) => inp('w-' + k, `${k}(m)`, (D.walk || {})[k], `data-w="${k}"`)).join('')}<button id="wset">한꺼번에 넣기</button></div>` : '<p>모두 있습니다.</p>'))}
+    ${sec('공원', p.parks.length ? `${cnt(r.parks)}개` : '없음', !p.parks.length ? '' : link('공원') + line('종류', `<p>${['근린공원', '어린이공원', '소공원'].map(t => [t, p.parks.filter(k => k.type === t).length]).filter(k => k[1]).map(k => `${k[0]} ${k[1]}개`).join(', ')}${r.type.none ? ` ${c(1, `종류가 없는 공원 ${r.type.none}개`)}` : ''}</p>${r.type.none ? `<div class="set"><button id="tset">크기로 한꺼번에 나누기</button></div><p style="font-size:14px;color:var(--sub);margin-top:6px">1만㎡ 이상은 근린공원, 1,500㎡ 이상은 어린이공원, 나머지는 소공원으로 나눕니다.</p>` : ''}${etc.length ? `<details ${D.each ? 'open' : ''}><summary>하나씩 고르기</summary>${etc.slice(0, 60).map(k => `<div class="frow"><span>${esc(k.name)} ${cnt(Math.round(E.net(k)))}㎡</span><select data-park="${esc(k.id)}" aria-label="${esc(k.name)} 종류"><option>기타</option><option>근린공원</option><option>어린이공원</option><option>소공원</option></select></div>`).join('')}</details>` : ''}`))}
+    ${sec('땅의 용도', r.noZone ? (p.zones.some(z => z.seed) ? '직접 칠함' : '정하지 않음') : r.zones.map(z => `${useName(z[0])} ${z[1]}곳`).join(', '), (r.noZone ? p.zones.some(z => z.seed) ? '<p>칠하지 않은 땅은 주거지역으로 봅니다.</p>' : '<p>전체를 주거지역으로 봅니다. 점검을 시작한 뒤 용도 칠하기로 바꿀 수 있습니다.</p>' : '') + link('용도지역'))}
+    ${r.blds ? sec('이미 있는 건물', `${cnt(r.blds)}채`, (r.noYear ? `<p>${c(1, `${cnt(r.noYear)}채는 지은 해를 몰라 나이 모름으로 셉니다.`)}</p>` : '') + link('건물')) : ''}
+    ${sec('그 밖에', [r.ha && `구역 ${r.ha.toLocaleString()}ha`, r.cad && `캐드 도면 단위 ${r.cad}`, r.facs && `시설 ${r.facs}개`, r.buffers && `완충녹지 ${r.buffers}개`, r.news && `계획 건물 ${cnt(r.news)}동`].filter(Boolean).join(', '), '')}`;
+  $('ct').textContent = D.fresh ? '이렇게 읽었습니다' : D.first ? '점검하기 전에 확인하세요' : '빈 값 채우기'; $('cmsg').textContent = msg || ''; $('cok').textContent = D.fresh || D.first ? '이대로 점검하기' : '적용하기'; $('cback').textContent = D.fresh ? '뒤로' : '취소';
+}
+const took = r => { if (r.error) return $('cmsg').textContent = r.error; D.plan = r.plan; check(r.say); };
+$('cbody').onclick = e => { const i = e.target.id, val = k => $(k).value;
+  if (i === 'cset') { D.cut = ['c1', 'c2', 'c3'].map(val); const r = E.setClass(D.plan, D.cut); took(r.error ? r : { ...r, say: `도로 ${r.count}개의 등급을 정했습니다.` }); }
+  if (i === 'wset') { D.walk = Object.fromEntries([...$('cbody').querySelectorAll('[data-w]')].map(k => [k.dataset.w, k.value])); const r = E.setWalks(D.plan, D.walk); took(r.error ? r : { ...r, say: `도로 ${r.count}개에 보도 폭을 넣었습니다.` }); }
+  if (i === 'tset') { const r = E.typeParks(D.plan); took(r.error ? r : { ...r, say: '공원 종류를 크기로 나눴습니다.' }); } };
+$('cbody').onchange = e => { const t = e.target;
+  if (t.id === 'cname') D.plan.name = t.value.trim() || '올린 계획'; if (t.id === 'cpop') D.plan.pop = Math.max(0, +t.value || 0);
+  if (t.dataset.park) { const k = D.plan.parks.find(o => o.id === t.dataset.park); k.type = t.value; E.setHow(k, 'type'); D.each = true; check(); }
+  if (t.dataset.l) { const link = E.clone(D.link); (link[t.dataset.l] = link[t.dataset.l] || {})[t.dataset.a] = t.value; if (!t.value) delete link[t.dataset.l][t.dataset.a]; const g = t.id, l = t.dataset.l, e2 = readIn(link); D.open = l; check(e2 || '파일을 다시 읽었습니다.'); if ($(g)) $(g).focus(); } };
+$('cok').onclick = () => { const d = D; D = null; $('chk').close(); if (d.first) { delete d.plan.draft; delete d.plan.sid; d.plan.log = []; S.on = 'dist'; S.hood = false; mark(d.plan); } if (!d.fresh) return commit(d.plan); files = []; flist(); open(d.plan, []); };
+$('cback').onclick = () => { const f = D && D.fresh; D = null; $('chk').close(); if (f) $('dlg').showModal(); };
+
+// ---------- 결과 한 장 ----------
+const SHORT = { gap: '도시계획시설규칙 제10조', ratio: '도시계획시설규칙 제11조', walk: '도로구조규칙 제16조', dist: '공원녹지법 시행규칙 별표 3', size: '공원녹지법 시행규칙 별표 3', capita: '공원녹지법 시행규칙 제4조', buffer: '공원녹지법 시행규칙 제18조' }, TONE = { [E.OK]: '#1d7a45', [E.BAD]: '#c62d1f', [E.ASK]: '#8a5a00' }, FONT = '"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif', MONO = '"IBM Plex Mono",' + FONT;
+const moved = (a, b, l) => b[l].filter(k => { const o = a[l].find(q => q.id === k.id); return !o || JSON.stringify([o.pts || o.ring, o.w]) !== JSON.stringify([k.pts || k.ring, k.w]); });
+function mini(g, p, r, old, [x, y, w, h]) {
+  const b = E.bbox(p.boundary), s = Math.min(w / (b[2] - b[0]), h / (b[3] - b[1])) * .95, u = 1 / s, P = d => new Path2D(d), poly = o => P('M' + pts(o) + 'Z'), way = o => P('M' + pts(o)), T = [];
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.translate(x + w / 2, y + h / 2); g.scale(s, s); g.translate(-(b[0] + b[2]) / 2, (b[1] + b[3]) / 2); const edge = poly(p.boundary), fill = (d, c, a = 1) => { g.globalAlpha = a; g.fillStyle = c; g.fill(d, 'evenodd'); g.globalAlpha = 1; }, line = (d, c, n) => { g.strokeStyle = c; g.lineWidth = n; g.stroke(d); };
+  g.save(); g.clip(edge); [...p.zones].reverse().forEach(z => fill(P(path(z)), ZONE[z.use])); g.restore();
+  const c = r.cell, far = new Map([...r.far, ...r.farHood].map(q => [q.join(), q])); fill(P([...far.values()].map(q => `M${q[0] - c / 2} ${-q[1] - c / 2}h${c}v${c}h${-c}z`).join('')), '#d8321f', .32);
+  if (p.blds) fill(P(houses(p.blds)), '#6b6459', .4); (p.areas || []).forEach(o => { fill(P(path(o)), '#fff'); line(P(path(o)), '#8b9198', u * .8); });
+  p.roads.forEach(o => line(way(o.pts), '#8b9198', o.w + 1.8 * u)); p.roads.forEach(o => line(way(o.pts), '#fff', o.w));
+  p.buffers.forEach(o => fill(poly(o.ring), '#5c9c4a')); p.facs.forEach(o => fill(poly(o.ring), '#4a5058')); p.parks.forEach(o => { const d = P(path(o)); fill(d, '#2f9e5b'); line(d, '#14233a', u * .7); });
+  if (p.news) p.news.forEach(o => { const d = poly(o.ring); fill(d, '#fff', .55); line(d, '#2b3a55', u * .8); });
+  if (p.blds) fill(P(r.hard.hits.map(i => 'M' + pts(p.blds[i].ring) + 'Z').join('')), '#7d1a12');
+  const gp = r.checks[0].items.filter(i => i.status === E.BAD).sort((m, n) => n.gap / n.std - m.gap / m.std).slice(0, 4); gp.forEach(i => { line(P(`M${i.from[0]} ${-i.from[1]}L${i.to[0]} ${-i.to[1]}`), '#d8321f', 3 * u); const at = t => [i.from[0] + (i.to[0] - i.from[0]) * t, i.from[1] + (i.to[1] - i.from[1]) * t]; T.push([[.5, .3, .7, .15, .85].map(at), i.gap + 'm', '#c62d1f']); });
+  if (old) { moved(old, p, 'roads').forEach(o => line(way(o.pts), '#2f7de1', Math.max(o.w * .5, 3 * u))); [...moved(old, p, 'parks'), ...moved(old, p, 'buffers')].forEach(o => { line(poly(o.ring), '#2f7de1', 3.5 * u); const q = E.bbox(o.ring); const cx = (q[0] + q[2]) / 2, side = g2 => (q[2] - q[0]) / 2 + g2; T.push([[[cx, q[3] + 7 * u], [cx, q[1] - 17 * u], [cx + side(8 * u), (q[1] + q[3]) / 2 - 5 * u, 1], [cx - side(8 * u), (q[1] + q[3]) / 2 - 5 * u, -1], [cx, q[3] + 25 * u], [cx, q[1] - 35 * u]], o.name, '#14233a']); }); }
+  g.setLineDash([14 * u, 4 * u, 3 * u, 4 * u]); line(edge, '#14233a', 2 * u); g.setLineDash([]);
+  g.font = `700 ${14 * u}px ${FONT}`; g.textAlign = 'center'; g.lineJoin = 'round'; const put = [];   // 글씨끼리 겹치지 않는 첫 자리에 씀
+  T.forEach(([spots, t, col]) => { const wd = g.measureText(t).width / 2 + 3 * u, box = ([a, b0, d = 0]) => [a + d * wd - wd, b0 - 4 * u, a + d * wd + wd, b0 + 14 * u], k = spots.find(q => { const m = box(q); return !put.some(n => m[0] < n[2] && m[2] > n[0] && m[1] < n[3] && m[3] > n[1]); }); if (!k) return; put.push(box(k)); const X = k[0] + (k[2] || 0) * wd; g.strokeStyle = '#fff'; g.lineWidth = 4 * u; g.strokeText(t, X, -k[1]); g.fillStyle = col; g.fillText(t, X, -k[1]); }); g.restore();
+  g.strokeStyle = '#14233a'; g.lineWidth = 1; g.strokeRect(x, y, w, h);
+  // 축척 막대
+  const len = [5, 10, 20, 50, 100, 200, 500, 1000, 2000].find(m => m * s >= 70) || 5000, sx = x + 14, sy = y + h - 14; g.fillStyle = '#ffffffd9'; g.fillRect(sx - 7, sy - 24, len * s + 14, 31); g.lineWidth = 1.5; g.beginPath(); g.moveTo(sx, sy - 6); g.lineTo(sx, sy); g.lineTo(sx + len * s, sy); g.lineTo(sx + len * s, sy - 6); g.stroke(); g.font = `500 12px ${MONO}`; g.textAlign = 'left'; g.fillStyle = '#14233a'; g.fillText(len >= 1000 ? len / 1000 + 'km' : len + 'm', sx, sy - 10);
+}
+async function sheet() {
+  const p = S.plan, base = E.baseline(S.starts[p.sid] || p, p), a = judge(base), b = res, same = !['roads', 'parks', 'buffers'].some(l => moved(base, p, l).length || base[l].length !== p[l].length) && base.zones.length === p.zones.length, bad = r => r.checks.filter(c => c.status === E.BAD), W = 1684, H = 1191, M = 52;
+  const cv = $('pic'), g = cv.getContext('2d'); cv.width = W * 2; cv.height = H * 2; try { await Promise.all([document.fonts.load('500 12px "IBM Plex Mono"', '0123456789km'), ...[400, 700].map(w => document.fonts.load(`${w} 20px "IBM Plex Sans KR"`, '구역 설계 진단 결과 ' + JSON.stringify([p.name, p.log, b.checks.map(c => c.head)])))]); } catch (e) {}
+  g.setTransform(2, 0, 0, 2, 0, 0); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.strokeStyle = '#14233a'; g.lineWidth = 2; g.strokeRect(14, 14, W - 28, H - 28); g.lineWidth = .75; g.strokeRect(19.5, 19.5, W - 39, H - 39);   // 도면 틀
+  const tx = (s, x, y, z = 15, o = {}) => {   // 줄바꿈하며 쓰고 다음 줄 높이를 돌려줌
+    g.font = `${o.b ? 700 : 400} ${z}px ${FONT}`; g.fillStyle = o.c || '#14233a'; g.textAlign = o.r ? 'right' : 'left'; const L = [''], max = o.n || 1; String(s).split(' ').forEach(k => { const t = L[L.length - 1] ? L[L.length - 1] + ' ' + k : k; if (o.w && g.measureText(t).width > o.w && L[L.length - 1]) L.push(k); else L[L.length - 1] = t; });
+    const cut = L.slice(0, max); if (L.length > max || o.w && g.measureText(cut[cut.length - 1]).width > o.w) { let t = cut[max - 1] || cut[cut.length - 1]; while (t && g.measureText(t + '…').width > o.w) t = t.slice(0, -1); cut[cut.length - 1] = t + '…'; } cut.forEach((k, i) => g.fillText(k, x, y + i * z * 1.4)); return y + cut.length * z * 1.4; };
+  const rule = (x1, x2, y, w = 1, c = '#c3cbd6') => { g.fillStyle = c; g.fillRect(x1, y, x2 - x1, w); }, d = new Date(), n0 = bad(a).length, n1 = bad(b).length, left = bad(b).map(c => c.name);
+  tx('구역 설계 진단 결과', M, 82, 34, { b: 1 }); g.strokeStyle = '#14233a'; g.lineWidth = 1; g.strokeRect(W - M - 520, 34, 520, 60); rule(W - M - 520, W - M, 66, 1, '#14233a'); tx(p.name, W - M - 12, 57, 18, { b: 1, r: 1, w: 496 }); tx(`${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`, W - M - 12, 86, 15, { r: 1, c: '#4d5b6e' });   // 표제란
+  const nAsk = b.checks.filter(c => c.status === E.ASK).length, sum = same ? `7개 항목 가운데 부족한 항목이 ${n1}개입니다.${nAsk ? ` 확인 필요 ${nAsk}개는 판정하지 못했습니다.` : ''}` : n0 === n1 ? `부족한 항목은 ${n1}개로 같습니다.` : `부족한 항목이 ${n0}개에서 ${n1}개로 ${n1 < n0 ? '줄었습니다' : '늘었습니다'}.`; tx(sum + (left.length ? ` ${same ? '부족한 것' : '남은 것'}: ${left.join(', ')}` : ''), M, 118, 20, { w: W - 2 * M }); rule(M, W - M, 134, 3, '#14233a');
+  const mw = same ? W - 2 * M : (W - 2 * M - 28) / 2; tx(same ? '지금 계획' : '처음 계획', M, 162, 17, { b: 1 }); mini(g, base, a, null, [M, 172, mw, 412]); if (!same) { tx('지금 계획', M + mw + 28, 162, 17, { b: 1 }); mini(g, p, b, base, [M + mw + 28, 172, mw, 412]); }
+  let x = M; [...Object.keys(ZONE).filter(z => p.zones.some(k => k.use === z)).map(z => [ZONE[z], useName(z)]), ['#2f9e5b', '공원'], ['#efa79e', '공원이 먼 주거지'], ...(p.blds ? [['#b0aca5', '이미 있는 건물'], ['#7d1a12', '헐어야 하는 건물']] : []), ...(p.news ? [['#c9d0dc', '계획 건물']] : []), ...(gapsBad() ? [['#d8321f', '기준보다 넓은 도로 간격']] : []), ...(same ? [] : [['#2f7de1', '바꾼 곳']])].forEach(([c, t]) => { g.fillStyle = c; g.fillRect(x, 596, 14, 14); g.strokeStyle = '#0003'; g.strokeRect(x, 596, 14, 14); tx(t, x + 20, 609, 14, { c: '#4d5b6e' }); x += 40 + g.measureText(t).width; });
+  function gapsBad() { return [a, b].some(r => r.checks[0].status === E.BAD); }
+  // 점검표
+  const X = same ? [M, M + 150, M + 700] : [M, M + 130, M + 460, M + 790], R = M + 1010; tx('항목', X[0], 654, 14, { c: '#4d5b6e' }); (same ? ['결과'] : ['처음', '지금']).forEach((t, i) => tx(t, X[i + 1], 654, 14, { c: '#4d5b6e' })); tx('근거', X[X.length - 1], 654, 14, { c: '#4d5b6e' });
+  b.checks.forEach((c, i) => { const y = 664 + i * 50; rule(M, R, y); tx(c.name, X[0], y + 21, 17, { b: 1 }); (same ? [c] : [a.checks[i], c]).forEach((k, j) => { g.fillStyle = TONE[k.status]; g.fillRect(X[j + 1], y + 8, 10, 10); tx(k.status, X[j + 1] + 16, y + 20, 16, { b: 1, c: TONE[k.status] }); tx(k.head, X[j + 1], y + 41, 15, { w: X[j + 2] - X[j + 1] - 16, c: '#2c3a50' }); }); tx(SHORT[c.id], X[X.length - 1], y + 21, 15, { c: '#4d5b6e' }); tx(`시행 ${E.basis(c.id)[0].from}`, X[X.length - 1], y + 40, 13, { c: '#7b8797' }); });
+  // 걸림돌과 고친 내용
+  const Q = R + 44; let y = 654; tx('걸림돌 (판정하지 않고 세기만 함)', Q, y, 14, { c: '#4d5b6e' }); b.hard.items.forEach((c, i) => { rule(Q, W - M, y + 10); tx(c.name, Q, y + 32, 15); const o = (a.hard.items.find(k => k.id === c.id) || c).short; tx(same || o === c.short ? c.short : `${o} → ${c.short}`, W - M, y + 32, 15, { b: 1, r: 1 }); y += 33; });
+  y += 44; const log = p.log || []; tx(log.length ? '고친 내용' : '고친 내용 없음', Q, y, 14, { c: '#4d5b6e' }); y += 24; for (let i = 0; i < log.length; i++) { if (y > 985 && i < log.length - 1) { tx(`그 밖에 ${log.length - i}가지`, Q, y, 14); break; } y = tx(log[i], Q, y, 15, { w: W - M - Q, n: 2 }) + 5; }
+  rule(M, W - M, 1032, 2, '#14233a'); tx('확인할 점', M, 1060, 16, { b: 1 }); const cv2 = E.caveats(p);
+  let z = 1060; [cv2.length ? cv2.join(', ') + '.' : '모든 값을 올린 파일이나 직접 입력에서 읽었습니다.', '공원까지 거리는 걷는 길이 아니라 직선으로 쟀습니다. 충족과 부족을 나누는 폭(도로 간격 1.2배와 1.5배, 먼 주거지 5%와 20%)은 법이 아니라 이 도구가 정했습니다.', `법령 원문은 ${ymd(E.BASIS.day)}에 국가법령정보센터에서 확인했습니다. 설계 공부와 초안 검토용이며, 실제 계획에는 지역 조례와 담당 기관의 판단이 필요합니다.`].forEach(t => z = tx(t, M + 100, z, 15.5, { w: W - 2 * M - 100, n: 2, c: '#2c3a50' }) + 3);
+  cv.setAttribute('aria-label', `${p.name} 결과 한 장. ${sum}`);
+}
+$('one').onclick = async () => { if (S.offer) { S.offer = null; S.peek = false; paint(); } $('pmsg').textContent = ''; $('paper').showModal(); await sheet(); };
+$('pclose').onclick = () => $('paper').close();
+$('psave').onclick = () => $('pic').toBlob(async data => {
+  const d = new Date(), filename = `${S.plan.name.replace(/[\\/:*?"<>|]/g, ' ').trim()}_점검결과_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.png`;
+  if (saver) { try { await saver.save({ filename, data }); $('pmsg').textContent = '저장했습니다.'; } catch (e) { $('pmsg').textContent = e && e.code === 'declined' ? '' : '여기서는 바로 저장할 수 없습니다. 그림을 오른쪽 단추로 눌러 저장해 보세요.'; } return; }
+  if (window.claude) return $('pmsg').textContent = '여기서는 바로 저장할 수 없습니다. 그림을 오른쪽 단추로 눌러 저장해 보세요.';
+  const k = document.createElement('a'); k.href = URL.createObjectURL(data); k.download = filename; k.click(); $('pmsg').textContent = '저장했습니다.';
+}, 'image/png');
+$('save').onclick = () => { $('omsg').textContent = ''; $('oinfo').innerHTML = ''; $('copy').hidden = true; $('out').showModal(); };
+async function putFile(filename, data, type) {
+  $('copy').hidden = true; const done = () => $('omsg').textContent = `저장했습니다: ${filename}`;
+  if (saver) { try { await saver.save({ filename, data }); return done(); } catch (e) { if (e && /declin|cancel|denied/i.test(e.code + e.message)) return; } }
+  else if (!window.claude) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = filename; a.click(); return done(); }
+  $('omsg').textContent = `이 화면에서는 파일로 바로 저장할 수 없습니다. 내용을 복사해 메모장에 붙여넣고 이 이름으로 저장해 주세요: ${filename}`; $('copy').hidden = false;
+  $('copy').onclick = () => navigator.clipboard.writeText(data).then(() => $('omsg').textContent = '복사했습니다.', () => $('omsg').textContent = '복사하지 못했습니다.');
+}
+const fileName = () => S.plan.name.replace(/[\\/:*?"<>|]/g, ' ').trim() || '계획';
+$('sgeo').onclick = () => { $('oinfo').innerHTML = ''; putFile('plan.geojson', JSON.stringify(E.toGeo(S.plan)), 'application/geo+json'); };
+$('sdxf').onclick = () => {
+  const r = E.toDxf(S.plan), cad = S.plan.geo && S.plan.geo.cad;
+  $('oinfo').innerHTML = `<div class="cad"><p>${r.unit} 단위로, ${cad ? '올린 도면과 같은 자리에 저장합니다. 원래 도면에 겹쳐 볼 수 있습니다.' : r.local ? '왼쪽 아래를 0,0으로 두고 저장합니다. 위경도 파일에서 시작해 실제 위치와는 맞지 않습니다.' : '지금 좌표 그대로 저장합니다.'} 레이어는 ${r.layers}개입니다.</p>
+    ${r.lost.length ? `<p><b>캐드용 파일에 담지 못한 값:</b> ${r.lost.map(esc).join(', ')}. 다시 올리면 확인 화면에서 채울 수 있습니다.</p>` : ''}<p>글자, 치수, 해치처럼 이 도구가 읽지 않은 내용은 들어 있지 않습니다. 원본 도면에 덮어쓰지 말고 따로 보관해 주세요.</p></div>`;
+  putFile(`${fileName()}_점검후.dxf`, r.text, 'application/dxf');
+};
+
+// ---------- 시작 ----------
+const ro = new ResizeObserver(() => draw());
+function start(d) {
+  try { const s = d && d.plan ? d : JSON.parse(localStorage.getItem('district-check-1') || 'null'); if (s && s.plan && s.plan.boundary) { S.plan = s.plan; if (s.past) S.past = s.past.map(({ same, ...k }) => same ? { ...k, ...(s.plan.blds ? { blds: s.plan.blds } : {}), ...(s.plan.news ? { news: s.plan.news } : {}) } : k); if (!S.plan.blds && S.plan.name === '연습용 가상 구역') S.plan.blds = E.sample().blds; if (s.log) S.log = s.log; if (s.on) S.on = s.on; if (s.start && S.plan.sid) S.starts[S.plan.sid] = { ...s.start, ...(S.plan.blds ? { blds: S.plan.blds } : {}), ...(S.plan.news ? { news: S.plan.news } : {}) }; } if (!S.plan.sid) mark(S.plan); res = judge(S.plan); } catch (e) { S.plan = mark(E.sample()); S.past = []; }
+  calc(); ro.observe($('sheet')); ro.observe($('map'));
+}
+$('fold').onclick = $('unfold').onclick = () => { const w = document.body.classList.toggle('wide'); $('unfold').hidden = !w; (w ? $('unfold') : $('fold')).focus(); };
+// 좁은 화면에서는 고친 안 비교표를 지도 바로 아래에 둠(지도와 표를 함께 보게). 넓은 화면에서는 점검표 맨 위
+// 위쪽 이름표와 단추가 두 줄이 되어도 지도를 가리지 않게, 그 높이만큼 지도 위를 비움
+new ResizeObserver(([e]) => $('sheet').style.setProperty('--top', e.target.offsetHeight + 30 + 'px')).observe(document.querySelector('.topbar'));
+const narrow = matchMedia('(max-width:900px)'), seat = () => narrow.matches ? document.querySelector('.work').append($('offer')) : document.querySelector('.phead').after($('offer')); narrow.addEventListener('change', seat); seat();
+const hot = window.claude && claude.hot; if (hot && hot.snapshot) hot.snapshot(() => pack({ past: S.past.slice(-5).map(({ blds, news, ...k }) => ({ ...k, same: blds === S.plan.blds && news === S.plan.news })), log: S.log.slice(-8), on: S.on }));
+if (hot && hot.ready) hot.ready(start); else start(hot && hot.data);
+if (window.claude && claude.use) { claude.use('downloads').then(x => saver = x).catch(() => {}); }
+}
+</script>
+</body>
+</html>
